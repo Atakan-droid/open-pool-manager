@@ -4,8 +4,15 @@ import { appendFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import tls from 'node:tls';
 import { createApp } from './app.mjs';
+import { createLimits } from './limits.mjs';
 import { opencode } from './opencode.mjs';
+
+// Antivirus programs that inspect HTTPS add their root to the Windows store; trust what the system trusts.
+if (tls.setDefaultCACertificates) {
+  tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...tls.getCACertificates('system')]);
+}
 
 const port = Number(process.env.PANEL_PORT || 4517);
 const home = join(homedir(), '.agent-panel');
@@ -28,7 +35,7 @@ async function loadToken() {
 }
 
 const token = await loadToken();
-const server = createApp({ source: opencode, token, port, settings: join(home, 'projects.json') });
+const server = createApp({ source: opencode, token, port, settings: join(home, 'projects.json'), limits: createLimits({ credentials: opencode.credentials, file: join(home, 'limits.json') }) });
 
 server.on('error', (error) => {
   console.error(error.code === 'EADDRINUSE' ? `${port} portu dolu. Panel zaten açık olabilir; değilse PANEL_PORT ile başka port verin.` : error.message);

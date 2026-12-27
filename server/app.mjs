@@ -24,6 +24,7 @@ const FILES = {
   '/universe.js': ['universe.js', JS],
   '/projects.js': ['projects.js', JS],
   '/forms.js': ['forms.js', JS],
+  '/notices.js': ['notices.js', JS],
   '/icons.svg': ['icons.svg', 'image/svg+xml'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
@@ -66,7 +67,7 @@ function openTerminal(command, cwd) {
 const isPaths = (value) => Array.isArray(value) && value.length <= 500 && value.every((x) => typeof x === 'string' && x.length < 1000);
 
 /** `settings` is the file that remembers which projects the user added or removed. */
-export function createApp({ source, token, port, settings, terminal = openTerminal }) {
+export function createApp({ source, token, port, settings, limits = async () => [], terminal = openTerminal }) {
   let sessions = new Map();
 
   const loadProjects = async () => {
@@ -77,11 +78,88 @@ export function createApp({ source, token, port, settings, terminal = openTermin
     return { added: [], hidden: [] };
   };
 
-  const state = cached(1000, async () => {
-    const list = await source.list();
-    sessions = new Map(list.map((s) => [s.id, s]));
-    return { at: Date.now(), sessions: list };
+  const fresh = new Map(); // session id -> its latest single read, newer than a list that started earlier
+  const load = cached(3000, async () => {
+    const started = Date.now();
+    const next = new Map((await source.list()).map((s) => [s.id, s]));
+    for (const [id, { at, session }] of fresh) {
+      if (at < started) fresh.delete(id);
+      else if (session) next.set(id, session);
+      else next.delete(id);
+    }
+    sessions = next;
   });
+  const state = async () => {
+    await load();
+    return { sessions: [...sessions.values()] };
+  };
+
+  /* Live updates. One subscription to OpenCode serves every open page and stops with the last one. */
+  const pages = new Set();
+  const writing = new Map(); // session id -> the text the model is writing right now
+  let subscription = null;
+  const broadcast = (message) => {
+    const line = JSON.stringify(message) + '\n';
+    for (const page of pages) page.write(line);
+  };
+  /** Re-reads only the session that changed. Events come in bursts, so one read covers several. */
+  const reading = new Map();
+  const touch = async (id, urgent) => {
+    if (reading.has(id)) {
+      const job = reading.get(id);
+      job.again = true;
+      if (urgent) job.wake?.();
+      return;
+    }
+    const job = { again: true, wake: null };
+    reading.set(id, job);
+    let pause = urgent ? 0 : 40;
+    while (job.again && pages.size) {
+      await new Promise((r) => { job.wake = r; setTimeout(r, pause); });
+      job.again = false;
+      const started = Date.now();
+      try {
+        const session = await source.read(id);
+        fresh.set(id, { at: Date.now(), session });
+        if (session) sessions.set(id, session); else sessions.delete(id);
+        broadcast({ id, session });
+      } catch { /* the regular full read will catch up */ }
+      pause = Math.max(150, (Date.now() - started) * 2); // a slow session is read less often
+    }
+    reading.delete(id);
+  };
+  const onEvent = ({ type, data }) => {
+    const id = data?.sessionID;
+    if (!id || !/^(session|form|permission)\./.test(type)) return;
+    if (type === 'session.text.delta') {
+      const key = `${data.assistantMessageID}:${data.ordinal}`;
+      const now = writing.get(id)?.key === key ? writing.get(id) : { key, text: '' };
+      broadcast({ id, key, at: now.text.length, delta: data.delta });
+      writing.set(id, { key, text: now.text + data.delta });
+      return;
+    }
+    if (type.endsWith('.delta')) return;
+    if (/^session\.(text\.ended|step\.|execution\.|deleted)/.test(type)) writing.delete(id);
+    touch(id, /^(form|permission)\.|^session\.(execution\.|created|viewed)/.test(type));
+  };
+  const watch = (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    res.write('{}\n');
+    pages.add(res);
+    const beat = setInterval(() => res.write('{}\n'), 15000);
+    if (!subscription) {
+      subscription = new AbortController();
+      source.subscribe(onEvent, subscription.signal);
+    }
+    res.on('close', () => {
+      clearInterval(beat);
+      pages.delete(res);
+      if (pages.size) return;
+      subscription.abort();
+      subscription = null;
+      writing.clear();
+    });
+  };
 
   // Commands only ever target sessions this server listed itself.
   const find = async (id) => {
@@ -109,6 +187,11 @@ export function createApp({ source, token, port, settings, terminal = openTermin
       const session = await find(id);
       if (typeof allow !== 'boolean' || typeof request !== 'string') throw new PanelError('Eksik onay bilgisi');
       await source.approve(session, request, allow);
+    },
+    async viewed({ ids }) {
+      if (!isPaths(ids)) throw new PanelError('Eksik oturum bilgisi');
+      const targets = await Promise.all(ids.map(find));
+      await Promise.all(targets.filter((s) => s.unseen).map((s) => source.view(s)));
     },
     async answer({ id, form, answer }) {
       const session = await find(id);
@@ -170,12 +253,16 @@ export function createApp({ source, token, port, settings, terminal = openTermin
         return reply(200, await source.models());
       }
       if (req.method === 'GET' && url.pathname === '/api/messages') {
-        return reply(200, await source.messages(await find(url.searchParams.get('id'))));
+        const session = await find(url.searchParams.get('id'));
+        const messages = await source.messages(session);
+        return reply(200, { messages, writing: writing.get(session.id) || null });
       }
+      if (req.method === 'GET' && url.pathname === '/api/events') return watch(req, res);
+      if (req.method === 'GET' && url.pathname === '/api/limits') return reply(200, await limits(url.searchParams.has('force')));
       const name = url.pathname.replace('/api/', '');
       if (req.method === 'POST' && Object.hasOwn(actions, name)) {
         const result = await actions[name](await readBody(req));
-        state.clear();
+        load.clear();
         return reply(200, { ok: true, ...result });
       }
       throw new PanelError('Bulunamadı', 404);

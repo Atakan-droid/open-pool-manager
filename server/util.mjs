@@ -51,11 +51,15 @@ export function cached(ms, load) {
   let pending = null;
   const get = () => {
     if (at && Date.now() - at < ms) return Promise.resolve(value);
-    pending ??= load()
-      .then((v) => { value = v; at = Date.now(); return v; })
-      .finally(() => { pending = null; });
+    if (!pending) {
+      const mine = load()
+        .then((v) => { if (pending === mine) { value = v; at = Date.now(); } return v; })
+        .finally(() => { if (pending === mine) pending = null; });
+      pending = mine;
+    }
     return pending;
   };
-  get.clear = () => { at = 0; };
+  // Also drops a call in flight: it may have read the data just before it changed.
+  get.clear = () => { at = 0; pending = null; };
   return get;
 }

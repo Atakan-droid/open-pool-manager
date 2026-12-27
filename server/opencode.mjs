@@ -5,7 +5,7 @@ import { PanelError, block, cached, clip, describeInput, which } from './util.mj
 
 const registration = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'opencode', 'service.json');
 
-async function api(method, path, body) {
+async function api(method, path, body, timeout = 20000) {
   let service;
   try { service = JSON.parse(await readFile(registration, 'utf8')); } catch {
     throw new PanelError('OpenCode servisi çalışmıyor', 503);
@@ -19,14 +19,47 @@ async function api(method, path, body) {
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeout),
     });
-  } catch {
-    throw new PanelError('OpenCode servisine ulaşılamadı', 503);
+  } catch (error) {
+    throw new PanelError(error.name === 'TimeoutError' ? 'OpenCode zamanında yanıt vermedi' : 'OpenCode servisine ulaşılamadı', 503);
   }
   const text = await response.text();
-  if (!response.ok) throw new PanelError(`OpenCode: ${clip(text, 300) || response.status}`, 502);
+  if (!response.ok) throw Object.assign(new PanelError(`OpenCode: ${clip(text, 300) || response.status}`, 502), { missing: response.status === 404 });
   return text ? JSON.parse(text) : null;
+}
+
+/** Calls `onEvent` for every OpenCode event until the signal aborts; reconnects by itself. */
+async function subscribe(onEvent, signal) {
+  while (!signal.aborted) {
+    try {
+      const service = JSON.parse(await readFile(registration, 'utf8'));
+      const response = await fetch(new URL('/api/event', service.url), {
+        headers: { authorization: 'Basic ' + Buffer.from(`opencode:${service.password}`).toString('base64') }, signal,
+      });
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for await (const chunk of response.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop();
+        for (const text of blocks) {
+          const data = text.match(/^data: ?(.*)$/m)?.[1];
+          if (data) onEvent(JSON.parse(data));
+        }
+      }
+    } catch { /* service stopped or restarting */ }
+    if (!signal.aborted) await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+const DAY = 86400000;
+
+/** What the panel shows for a session that is not working right now. */
+export function restingStatus(session, now = Date.now()) {
+  const { idle, viewed } = session.time;
+  const unseen = Boolean(!session.parentID && idle && session.outcome !== 'interrupted' && idle > (viewed || 0) && now - idle < DAY);
+  return { unseen, status: session.outcome === 'failed' ? 'failed' : unseen ? 'done' : 'idle' };
 }
 
 const at = (id) => `/api/session/${encodeURIComponent(id)}`;
@@ -70,8 +103,67 @@ const models = cached(60000, async () => {
     .map((m) => ({ id: m.id, provider: m.providerID, name: m.name || m.id }));
 });
 
+/**
+ * The latest messages of a working session. A long turn takes OpenCode a while to send, so after
+ * a moment this answers with what it read last time and leaves the new answer for the next look.
+ */
+const latest = new Map();
+async function glance(id) {
+  const entry = latest.get(id) || { messages: [], reading: null };
+  latest.set(id, entry);
+  entry.reading ??= readMessages(id, 3)
+    .then((messages) => { entry.messages = messages; }, () => {})
+    .finally(() => { entry.reading = null; });
+  let timer;
+  await Promise.race([entry.reading, new Promise((r) => { timer = setTimeout(r, 400); })]);
+  clearTimeout(timer);
+  return entry.messages;
+}
+
+/** Turns an OpenCode session into what the panel shows; `on` says whether it is working. */
+async function describe(s, on) {
+  let activity = '';
+  let action = null;
+  let approvals = [];
+  let forms = [];
+  if (on) {
+    const [messages, permission, form] = await Promise.all([
+      glance(s.id),
+      api('GET', `${at(s.id)}/permission`).catch(() => ({ data: [] })),
+      api('GET', `${at(s.id)}/form`).catch(() => ({ data: [] })),
+    ]);
+    activity = lastActivity(messages);
+    const last = messages.at(-1);
+    action = last?.role === 'tool' ? last.name : null;
+    approvals = permission.data.map((p) => ({ id: p.id, text: p.message || `${p.action}: ${p.resources.join(', ')}` }));
+    forms = form.data;
+  }
+  if (!on) latest.delete(s.id);
+  const resting = restingStatus(s);
+  return {
+    id: s.id, parentID: s.parentID || null, title: s.title || 'Adsız oturum', agent: s.agent, cwd: s.location.directory,
+    provider: s.model?.providerID, model: s.model?.id,
+    status: approvals.length || forms.length ? 'waiting' : on ? 'running' : resting.status,
+    unseen: !on && resting.unseen, finishedAt: on ? null : s.time.idle || null, outcome: on ? null : s.outcome || null,
+    activity: forms.length ? `Soru: ${clip(forms[0].fields[0].description || forms[0].fields[0].title || forms[0].title)}` : activity, action,
+    forms: forms.map((f) => ({ id: f.id, title: f.metadata?.kind === 'question' ? '' : f.title, fields: f.fields })),
+    startedAt: s.time.created, updatedAt: s.time.updated, busySince: s.time.busy || null,
+    tokens: s.tokens.input + s.tokens.output + s.tokens.reasoning + s.tokens.cache.read, cost: s.cost || 0,
+    approvals, live: on,
+  };
+}
+
 export const opencode = {
   models,
+  subscribe,
+
+  /** Connected providers and their secrets; these never leave the server. */
+  async credentials() {
+    const { data } = await api('GET', '/api/credential');
+    return new Map(data.filter((c) => c.active !== false).map((c) => [c.integrationID, c.value]));
+  },
+
+  view: (session) => api('POST', `${at(session.id)}/view`, { idle: session.finishedAt }),
 
   async list() {
     const [active, recent] = await Promise.all([
@@ -85,35 +177,16 @@ export const opencode = {
     await Promise.all(need.filter((id) => !rows.has(id)).map(async (id) => {
       try { rows.set(id, (await api('GET', at(id))).data); } catch { /* deleted meanwhile */ }
     }));
-    return Promise.all([...rows.values()].map(async (s) => {
-      const on = running.has(s.id);
-      let activity = '';
-      let action = null;
-      let approvals = [];
-      let forms = [];
-      if (on) {
-        const [messages, permission, form] = await Promise.all([
-          readMessages(s.id, 3).catch(() => []),
-          api('GET', `${at(s.id)}/permission`).catch(() => ({ data: [] })),
-          api('GET', `${at(s.id)}/form`).catch(() => ({ data: [] })),
-        ]);
-        activity = lastActivity(messages);
-        const last = messages.at(-1);
-        action = last?.role === 'tool' ? last.name : null;
-        approvals = permission.data.map((p) => ({ id: p.id, text: p.message || `${p.action}: ${p.resources.join(', ')}` }));
-        forms = form.data;
-      }
-      return {
-        id: s.id, parentID: s.parentID || null, title: s.title || 'Adsız oturum', agent: s.agent, cwd: s.location.directory,
-        provider: s.model?.providerID, model: s.model?.id,
-        status: approvals.length || forms.length ? 'waiting' : on ? 'running' : s.outcome === 'failed' ? 'failed' : 'idle',
-        activity: forms.length ? `Soru: ${clip(forms[0].fields[0].description || forms[0].fields[0].title || forms[0].title)}` : activity, action,
-        forms: forms.map((f) => ({ id: f.id, title: f.metadata?.kind === 'question' ? '' : f.title, fields: f.fields })),
-        startedAt: s.time.created, updatedAt: s.time.updated, busySince: on ? s.time.busy : null,
-        tokens: s.tokens.input + s.tokens.output + s.tokens.reasoning + s.tokens.cache.read, cost: s.cost || 0,
-        approvals, live: on,
-      };
-    }));
+    return Promise.all([...rows.values()].map((s) => describe(s, running.has(s.id))));
+  },
+
+  /** One session as it is right now, or null when it no longer exists. */
+  async read(id) {
+    const [active, session] = await Promise.all([
+      api('GET', '/api/session/active'),
+      api('GET', at(id)).catch((error) => { if (error.missing) return null; throw error; }),
+    ]);
+    return session && describe(session.data, Object.hasOwn(active.data, id));
   },
 
   messages: (session) => readMessages(session.id, 60),
@@ -135,8 +208,9 @@ export const opencode = {
   async create({ cwd, text, provider, model }) {
     const body = { location: { directory: cwd } };
     if (provider && model) body.model = { id: model, providerID: provider };
-    const { data } = await api('POST', '/api/session', body);
-    await api('POST', `${at(data.id)}/prompt`, { text });
+    // OpenCode starts its plugins on the first use of a folder, which can take a while.
+    const { data } = await api('POST', '/api/session', body, 120000);
+    await api('POST', `${at(data.id)}/prompt`, { text }, 120000);
     return data.id;
   },
 

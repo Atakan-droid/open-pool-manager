@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createApp } from '../server/app.mjs';
 import { describeInput } from '../server/util.mjs';
-import { toMessages, lastActivity } from '../server/opencode.mjs';
+import { claudeMeters, codexMeters, copilotMeters, createLimits, openrouterMeters } from '../server/limits.mjs';
+import { news } from '../public/notices.js';
+import { restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
 import { buildAnswer, visibleFields } from '../public/forms.js';
 import { groupProjects } from '../public/projects.js';
 
@@ -19,9 +21,12 @@ async function panel(t) {
   const settings = join(dir, 'projects.json');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = {
-    list: async () => [{ id: 'a', cwd: tmpdir(), live: true }, { id: 'idle', cwd: tmpdir(), live: false }],
+    list: async () => [{ id: 'a', cwd: tmpdir(), live: true }, { id: 'idle', cwd: tmpdir(), live: false, unseen: true }],
+    read: async (id) => (id === 'gone' ? null : { id, cwd: tmpdir(), live: true, fresh: true }),
     models: async () => [{ id: 'm', provider: 'p' }],
     messages: async (s) => [{ id: s.id }],
+    view: async (s) => { calls.push(['view', s.id]); },
+    subscribe: (onEvent, signal) => { source.emit = onEvent; signal.addEventListener('abort', () => { source.emit = null; }); },
     prompt: async (s, text) => { calls.push(['prompt', s.id, text]); },
     stop: async (s) => { calls.push(['stop', s.id]); },
     approve: async (s, id, allow) => { calls.push(['approve', s.id, id, allow]); },
@@ -47,7 +52,7 @@ async function panel(t) {
       req.on('error', reject);
       req.end(body ? JSON.stringify(body) : undefined);
     });
-  return { call, calls, settings };
+  return { call, calls, settings, source, port };
 }
 
 test('rejects a wrong token, a foreign host and non-JSON posts', async (t) => {
@@ -73,6 +78,87 @@ test('commands reach the chosen session', async (t) => {
   assert.equal(await post('prompt', { id: 'a', text: '  ' }), 400);
   assert.equal(await post('approve', { id: 'a', request: '7' }), 400);
   assert.deepEqual(calls, []);
+});
+
+test('live events reach the page, and the subscription ends with it', async (t) => {
+  const { call, calls, source, port } = await panel(t);
+  assert.equal((await call('GET', '/api/events', { token: 'x' })).status, 401);
+  const lines = [];
+  const page = request({ host: '127.0.0.1', port, path: '/api/events', headers: { host: `127.0.0.1:${port}`, 'x-panel-token': TOKEN } }, (res) => {
+    res.on('data', (d) => lines.push(...String(d).trim().split('\n').map((l) => JSON.parse(l))));
+    res.on('error', () => {});
+  });
+  page.on('error', () => {});
+  page.end();
+  const until = async (check) => { for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(check()); };
+  await until(() => lines.length === 1 && source.emit);
+  const text = (delta) => source.emit({ type: 'session.text.delta', data: { sessionID: 'a', assistantMessageID: 'm', ordinal: 0, delta } });
+  text('Mer');
+  text('haba');
+  source.emit({ type: 'session.reasoning.delta', data: { sessionID: 'a', delta: 'x' } });
+  source.emit({ type: 'server.connected', data: {} });
+  assert.deepEqual((await call('GET', '/api/messages?id=a')).body.writing, { key: 'm:0', text: 'Merhaba' });
+  source.emit({ type: 'session.text.ended', data: { sessionID: 'a' } });
+  assert.equal((await call('GET', '/api/messages?id=a')).body.writing, null);
+  await until(() => lines.length === 4);
+  source.emit({ type: 'session.deleted', data: { sessionID: 'gone' } });
+  await until(() => lines.length === 5);
+  assert.deepEqual(lines.pop(), { id: 'gone', session: null });
+  assert.equal((await call('GET', '/api/state')).body.sessions.find((s) => s.id === 'a').fresh, true);
+  assert.deepEqual(lines.slice(1), [{ id: 'a', key: 'm:0', at: 0, delta: 'Mer' }, { id: 'a', key: 'm:0', at: 3, delta: 'haba' }, { id: 'a', session: { id: 'a', cwd: tmpdir(), live: true, fresh: true } }]);
+  page.destroy();
+  await until(() => source.emit === null);
+  assert.equal((await call('POST', '/api/viewed', { body: { ids: ['a', 'idle'] } })).status, 200);
+  assert.deepEqual(calls, [['view', 'idle']]);
+});
+
+test('only real news is announced', () => {
+  const s = (id, o) => ({ id, parentID: null, status: 'idle', live: false, finishedAt: null, outcome: 'succeeded', updatedAt: 5, ...o });
+  const run = s('a', { status: 'running', live: true });
+  const end = s('a', { finishedAt: 10, status: 'done' });
+  const kinds = (before, after) => news(before, after).map((n) => `${n.kind}:${n.session.id}`);
+  assert.deepEqual(kinds(null, [end]), []);
+  assert.deepEqual(kinds([run], [end]), ['done:a']);
+  assert.deepEqual(kinds([end], [end]), []);
+  assert.deepEqual(kinds([end], [{ ...end, finishedAt: 20 }]), ['done:a']); // ran between two looks
+  assert.deepEqual(kinds([run], [{ ...end, outcome: 'failed' }]), ['failed:a']);
+  assert.deepEqual(kinds([run], [{ ...end, outcome: 'interrupted' }]), []);
+  assert.deepEqual(kinds([{ ...run, parentID: 'p' }], [{ ...end, parentID: 'p' }]), []);
+  assert.deepEqual(kinds([run], [{ ...run, status: 'waiting' }]), ['waiting:a']);
+  assert.deepEqual(kinds([run], [run, s('old', { finishedAt: 3 }), s('new', { finishedAt: 9 })]), ['done:new']);
+});
+
+test('a finished session stays new until it is seen', () => {
+  const now = 1e12;
+  const status = (time, o = {}) => restingStatus({ outcome: 'succeeded', time, ...o }, now);
+  assert.deepEqual(status({ idle: now - 1000, viewed: now - 5000 }), { unseen: true, status: 'done' });
+  assert.deepEqual(status({ idle: now - 1000, viewed: now - 1000 }), { unseen: false, status: 'idle' });
+  assert.equal(status({ idle: now - 2 * 86400000 }).unseen, false);
+  assert.equal(status({ idle: now - 1000 }, { parentID: 'p' }).unseen, false);
+  assert.deepEqual(status({ idle: now - 1000 }, { outcome: 'failed' }), { unseen: true, status: 'failed' });
+});
+
+test('allowances are read as what is left', async () => {
+  const now = new Date(2026, 11, 27, 9).getTime();
+  const text = 'Current session: 32% used · 58m of 5h · resets Dec 27, 1pm (Europe/Istanbul)\nCurrent week (all models): 83% used · resets Jan 2, 6:30pm (Europe/Istanbul)\n  76%  Start fresh';
+  assert.deepEqual(claudeMeters(text, now), [
+    { label: '5 saatlik', left: 68, resetsAt: new Date(2026, 11, 27, 13).getTime() },
+    { label: 'Haftalık', left: 17, resetsAt: new Date(2027, 0, 2, 18, 30).getTime() },
+  ]);
+  assert.deepEqual(codexMeters({ rateLimits: { primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 5 }, secondary: null } }), [{ label: '5 saatlik', left: 90, resetsAt: 5000 }]);
+  const key = { data: { limit: null, free_model_daily_requests: { used: 28, limit: 50, remaining: 22 } } };
+  assert.deepEqual(openrouterMeters(key, { data: { total_credits: 0, total_usage: 0.003 } }).map((m) => [m.left, m.text]), [[44, '22 / 50 istek']]);
+  assert.equal(copilotMeters({ quota_snapshots: { premium_interactions: { remaining: 200, entitlement: 200, percent_remaining: 100 } } })[0].text, '200 / 200 istek');
+
+  const dir = mkdtempSync(join(tmpdir(), 'limits-'));
+  const sources = { x: { name: 'X', every: 1e6, read: async ({ key: k }) => [{ label: k, left: 1 }] }, y: { name: 'Y', every: 1e6, read: async () => { throw new Error('bozuk'); } }, z: { name: 'Z' }, off: { name: 'Off' } };
+  const limits = createLimits({ credentials: async () => new Map([['x', { key: 'gizli-degil' }], ['y'], ['z']]), file: join(dir, 'l.json'), sources });
+  assert.deepEqual((await limits()).map((p) => [p.id, Boolean(p.loading)]), [['x', true], ['y', true], ['z', false]]);
+  await new Promise((r) => setTimeout(r, 30));
+  const [x, y] = await limits();
+  assert.equal(x.meters[0].left, 1);
+  assert.deepEqual([y.error, y.loading], ['bozuk', false]);
+  rmSync(dir, { recursive: true });
 });
 
 test('answers to questions reach the session', async (t) => {
@@ -126,7 +212,7 @@ test('added and removed projects are remembered', async (t) => {
 
 test('the page gets Three.js with an import path a browser can follow', async (t) => {
   const { call } = await panel(t);
-  for (const path of ['/vendor/three.module.js', '/vendor/three.core.js', '/vendor/OrbitControls.js', '/universe.js', '/projects.js', '/forms.js', '/icons.svg']) {
+  for (const path of ['/vendor/three.module.js', '/vendor/three.core.js', '/vendor/OrbitControls.js', '/universe.js', '/projects.js', '/forms.js', '/notices.js', '/icons.svg']) {
     const { status, body } = await call('GET', path, { token: '' });
     assert.equal(status, 200, path);
     assert.doesNotMatch(body, /from ['"]three['"]/, path);

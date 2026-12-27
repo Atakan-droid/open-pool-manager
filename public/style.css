@@ -12,6 +12,7 @@
   --on-accent: #06222a;
   --running: #5fe3b2;
   --waiting: #ffb84d;
+  --done: #7db8ff;
   --failed: #ff8a7f;
   --idle: #8296a3;
   --mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -46,7 +47,7 @@ textarea { resize: vertical; }
 .end { justify-content: flex-end; }
 .error { color: var(--failed); }
 .hint { color: var(--muted); font-size: 13px; }
-.running { --c: var(--running); } .waiting { --c: var(--waiting); } .failed { --c: var(--failed); } .idle { --c: var(--idle); }
+.running { --c: var(--running); } .waiting { --c: var(--waiting); } .failed { --c: var(--failed); } .idle { --c: var(--idle); } .done { --c: var(--done); }
 
 /* Evren */
 
@@ -59,6 +60,7 @@ textarea { resize: vertical; }
 .tag.planet { border-radius: 6px; background: rgb(5 9 13 / .72); }
 .tag[data-status=running] { color: var(--running); }
 .tag[data-status=waiting] { color: var(--waiting); }
+.tag[data-status=done] { color: var(--done); }
 .tag[data-status=failed] { color: var(--failed); }
 
 .hud { position: fixed; left: 372px; bottom: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; color: var(--muted); font-size: 13px; pointer-events: none; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--panel); }
@@ -97,7 +99,7 @@ textarea { resize: vertical; }
 .search { position: relative; margin: 16px 4px 4px; }
 .search .icon { position: absolute; left: 11px; top: 12px; color: var(--muted); pointer-events: none; }
 .search input { padding-left: 35px; }
-#list h3 { margin: 0; padding: 14px 4px 6px; }
+#list h3 { margin: 0; padding: 14px 4px 6px; display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
 .item { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; width: 100%; padding: 8px; border: 1px solid transparent; background: none; text-align: left; white-space: normal; }
 .item[aria-current=true] { background: var(--raise-2); border-color: var(--accent); }
 .item.child { margin-left: 18px; width: calc(100% - 18px); }
@@ -110,6 +112,31 @@ textarea { resize: vertical; }
 .item .time { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .empty { padding: 20px 8px; color: var(--muted); }
 .empty button { margin-top: 12px; color: var(--text); }
+
+#notify { border-color: transparent; background: none; color: var(--muted); }
+#notify[aria-pressed=true] { color: var(--accent); }
+
+.limits { border-top: 1px solid var(--line); flex: none; }
+.limits summary { display: flex; align-items: center; gap: 8px; padding: 11px 14px; cursor: pointer; list-style: none; font-weight: 600; }
+.limits summary::-webkit-details-marker { display: none; }
+.limits summary .icon { color: var(--accent); }
+.limits .short { flex: 1; text-align: right; font-weight: 400; font-size: 13px; color: var(--muted); }
+#limits-list { padding: 0 14px 12px; display: grid; gap: 10px; max-height: 32dvh; overflow-y: auto; scrollbar-width: thin; }
+.provider { display: grid; gap: 1px; font-size: 13px; }
+.provider > b { font-weight: 600; }
+.provider > p { color: var(--muted); }
+.meter { display: grid; grid-template-columns: 118px minmax(40px, 1fr) auto; align-items: center; gap: 0 10px; --m: var(--running); }
+.meter.low { --m: var(--waiting); }
+.meter.out { --m: var(--failed); }
+.meter .amount { color: var(--m); font-variant-numeric: tabular-nums; }
+.meter progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: var(--raise-2); }
+.meter progress::-webkit-progress-bar { background: var(--raise-2); }
+.meter progress::-webkit-progress-value { background: var(--m); border-radius: 3px; }
+.meter progress::-moz-progress-bar { background: var(--m); }
+.meter small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.3; }
+.limits .link { justify-self: start; padding: 0; }
+.writing::after { content: ''; display: inline-block; width: 8px; height: 15px; margin-top: 4px; background: var(--running); animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
 
 /* Sağ panel */
 
@@ -186,6 +213,7 @@ dialog label > * { font-weight: 400; }
 }
 @media (max-width: 760px) {
   .nav { inset: 42dvh 0 0 0; width: auto; border-radius: 16px 16px 0 0; border-width: 1px 0 0; }
+  #limits-list { max-height: 24dvh; }
   .detail { inset: 0; width: auto; border: 0; border-radius: 0; background: var(--solid); }
   .hud { left: 12px; bottom: calc(58dvh + 10px); right: 12px; }
   .hud { right: auto; padding: 0; }

@@ -16,6 +16,7 @@
     <header class="brand">
       <svg class="icon big"><use href="/icons.svg#orbit"/></svg>
       <h1>Agent Panel</h1>
+      <button id="notify" class="icon-only" type="button" aria-pressed="false"></button>
       <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
     </header>
     <div class="scroll">
@@ -39,6 +40,10 @@
         <div id="list"></div>
       </section>
     </div>
+    <details id="limits" class="limits" hidden>
+      <summary><svg class="icon"><use href="/icons.svg#gauge"/></svg><span>Kalan hak</span><span id="limits-short" class="short"></span></summary>
+      <div id="limits-list"></div>
+    </details>
   </aside>
 
   <main id="detail" class="detail" aria-label="Seçili oturum" hidden></main>
@@ -46,6 +51,7 @@
   <div class="hud">
     <span><i class="key running"></i>Çalışıyor</span>
     <span><i class="key waiting"></i>Sizi bekliyor</span>
+    <span><i class="key done"></i>Yeni bitti</span>
     <span><i class="key failed"></i>Hata verdi</span>
     <button id="fit" type="button"><svg class="icon"><use href="/icons.svg#maximize"/></svg>Tümünü göster</button>
   </div>

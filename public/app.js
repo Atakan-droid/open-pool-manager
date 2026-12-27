@@ -1,11 +1,13 @@
 // Session text is untrusted output, so it only ever reaches the page through text nodes.
 import { groupProjects, projectId } from '/projects.js';
 import { buildAnswer, visibleFields } from '/forms.js';
+import { news } from '/notices.js';
 import { Universe } from '/universe.js';
 
 const $ = (id) => document.getElementById(id);
-const STATUS = { running: 'Çalışıyor', waiting: 'Sizi bekliyor', failed: 'Hata verdi', idle: 'Boşta' };
-const POLL = 1500;
+const STATUS = { running: 'Çalışıyor', waiting: 'Sizi bekliyor', failed: 'Hata verdi', done: 'Yeni bitti', idle: 'Boşta' };
+const POLL = 1500; // without live updates
+const POLL_LIVE = 10000; // a safety net while live updates arrive
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -42,7 +44,7 @@ function actionIcon(name = '') {
   return 'wrench';
 }
 
-const statusIcon = (s) => (s.status === 'waiting' ? 'hourglass' : s.status === 'failed' ? 'circle-alert'
+const statusIcon = (s) => (s.status === 'waiting' ? 'hourglass' : s.status === 'failed' ? 'circle-alert' : s.status === 'done' ? 'circle-check'
   : s.status === 'running' ? (s.action ? actionIcon(s.action) : 'sparkles') : s.parentID ? 'bot' : 'moon');
 
 /* Kayıtlı tercihler */
@@ -62,6 +64,8 @@ let hidden = [];
 let projectEdits = 0;
 
 let sessions = [];
+let previous = null;
+let writing = null; // the text the selected session is writing right now
 let projects = [];
 let removed = [];
 let loaded = false;
@@ -206,13 +210,14 @@ function sun(color) {
 
 function renderProjects() {
   const count = (p, status) => p.sessions.filter((s) => s.status === status).length;
-  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting')]), [...filter], removed.map((p) => [p.id, p.label, p.sessions.length, count(p, 'waiting')])]);
+  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting'), count(p, 'done')]), [...filter], removed.map((p) => [p.id, p.label, p.sessions.length, count(p, 'waiting')])]);
   if (signature === projectSignature) return;
   projectSignature = signature;
   $('all').hidden = !filter.size;
   const focused = document.activeElement?.dataset?.project;
   $('projects').replaceChildren(...projects.map((p) => {
     const running = count(p, 'running');
+    const done = count(p, 'done');
     const waiting = count(p, 'waiting');
     const on = filter.has(p.id);
     return el('div', { class: `project${on ? ' on' : filter.size ? ' off' : ''}`, title: p.cwd },
@@ -220,6 +225,7 @@ function renderProjects() {
         sun(p.color),
         el('span', { class: 'name' }, p.label),
         waiting > 0 && el('span', { class: 'badge waiting', title: `${waiting} oturum sizi bekliyor` }, icon('hourglass'), String(waiting)),
+        done > 0 && el('span', { class: 'badge done', title: `${done} yeni biten iş` }, icon('circle-check'), String(done)),
         running > 0 && el('span', { class: 'badge running', title: `${running} oturum çalışıyor` }, icon('sparkles'), String(running)),
         el('span', { class: 'count', title: `${p.sessions.length} oturum` }, String(p.sessions.length))),
       el('button', { type: 'button', class: 'drop', title: 'Panelden kaldır (oturumlar silinmez)', 'aria-label': `${p.label} projesini kaldır`, onclick: () => removeProject(p) }, icon('x')));
@@ -278,11 +284,11 @@ function groups(rows) {
   const ids = new Set(rows.map((s) => s.id));
   const recent = (a, b) => b.updatedAt - a.updatedAt;
   const flat = (s, depth) => [{ s, depth }, ...rows.filter((c) => c.parentID === s.id).sort(recent).flatMap((c) => flat(c, depth + 1))];
-  const out = { waiting: [], running: [], rest: [] };
+  const out = { waiting: [], running: [], fresh: [], rest: [] };
   for (const root of rows.filter((s) => !ids.has(s.parentID)).sort(recent)) {
     const tree = flat(root, 0);
     const has = (status) => tree.some((t) => t.s.status === status);
-    out[has('waiting') ? 'waiting' : has('running') ? 'running' : 'rest'].push(...tree);
+    out[has('waiting') ? 'waiting' : has('running') ? 'running' : root.unseen ? 'fresh' : 'rest'].push(...tree);
   }
   return out;
 }
@@ -293,8 +299,10 @@ function renderList() {
   if (signature === listSignature) return;
   listSignature = signature;
   const focused = document.activeElement?.dataset?.id;
-  const { waiting, running, rest } = groups(rows);
-  const section = (title, list) => (list.length ? [el('h3', {}, title), ...list.map(({ s, depth }) => el('button', {
+  const { waiting, running, fresh, rest } = groups(rows);
+  const roots = (list) => list.filter((t) => !t.depth).length;
+  const seeAll = el('button', { type: 'button', class: 'link', onclick: () => markViewed(fresh.map((t) => t.s)) }, 'Tümünü gördüm');
+  const section = (title, list, extra) => (list.length ? [el('h3', {}, `${title} (${roots(list)})`, extra), ...list.map(({ s, depth }) => el('button', {
     type: 'button', class: `item ${s.status}${depth ? ' child' : ''}`, 'data-id': s.id, 'aria-current': String(s.id === selected), onclick: () => select(s.id),
   },
   el('span', { class: 'orb', title: STATUS[s.status] }, icon(statusIcon(s))),
@@ -303,12 +311,12 @@ function renderList() {
     el('span', { class: 'meta' }, [s.project, s.agent, s.model].filter(Boolean).join(', ')),
     s.live && s.activity && el('span', { class: 'doing' }, s.activity)),
   el('span', { class: 'time' }, timeOf(s))))] : []);
-  const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Son oturumlar', rest)];
+  const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Yeni bitti', fresh, seeAll), ...section('Önceki oturumlar', rest)];
   $('list').replaceChildren(...(nodes.length ? nodes : [el('p', { class: 'empty' },
     !loaded ? 'Oturumlar yükleniyor…' : !projects.length ? 'Evren boş. İzlemek istediğiniz projenin klasörünü ekleyin.' : $('search').value ? 'Aramanıza uyan oturum yok.' : 'Bu projede henüz oturum yok. “Yeni oturum” ile başlatabilirsiniz.',
     loaded && !projects.length && el('div', {}, el('button', { type: 'button', onclick: () => $('add').click() }, icon('folder-plus'), 'Proje ekle')))]));
   if (focused) $('list').querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
-  const count = projects.flatMap((p) => p.sessions).filter((s) => s.status === 'waiting').length;
+  const count = projects.flatMap((p) => p.sessions).filter((s) => s.status === 'waiting' || s.unseen).length;
   document.title = count ? `(${count}) Agent Panel` : 'Agent Panel';
 }
 
@@ -319,6 +327,8 @@ const current = () => sessions.find((s) => s.id === selected);
 async function select(id) {
   if (selected === id) return;
   selected = id;
+  writing = null;
+  markViewed(sessions.filter((s) => s.id === id));
   messages = [];
   messagesLoaded = false;
   detailSignature = '';
@@ -506,7 +516,7 @@ function messageNode(m) {
 function renderLog() {
   const log = $('log');
   if (!log) return;
-  if (!messages.length) return void log.replaceChildren(el('p', { class: 'empty' }, messagesLoaded ? 'Bu oturumda gösterilecek mesaj yok.' : 'Konuşma yükleniyor…'));
+  if (!messages.length && !writing) return void log.replaceChildren(el('p', { class: 'empty' }, messagesLoaded ? 'Bu oturumda gösterilecek mesaj yok.' : 'Konuşma yükleniyor…'));
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   const old = new Map([...log.children].map((n) => [n.dataset.id, n]));
   const nodes = messages.map((m) => {
@@ -520,6 +530,11 @@ function renderLog() {
     return node;
   });
   // Unchanged nodes stay in place, so text selection and open calls survive polling.
+  if (writing) {
+    const live = el('div', { class: 'msg writing' }, markdown(writing.text));
+    live.dataset.id = 'writing';
+    nodes.push(live);
+  }
   if (nodes.length !== log.children.length || nodes.some((n, i) => n !== log.children[i])) {
     const top = log.scrollTop;
     log.replaceChildren(...nodes);
@@ -527,19 +542,29 @@ function renderLog() {
   }
 }
 
+/** One read at a time; changes that arrive meanwhile lead to one more. */
 async function loadMessages() {
+  if (loadMessages.busy === selected) { loadMessages.again = true; return; }
   const id = selected;
   if (!id) return;
+  loadMessages.busy = id;
+  loadMessages.again = false;
   const at = current()?.updatedAt;
   try {
     const next = await request(`/api/messages?id=${encodeURIComponent(id)}`);
     if (id !== selected) return;
-    messages = next;
+    messages = next.messages;
+    writing = next.writing;
     messagesLoaded = true;
     messagesAt = at;
     renderLog();
   } catch (error) {
     if (id === selected && !messages.length) $('log')?.replaceChildren(el('p', { class: 'empty error' }, error.message));
+  } finally {
+    if (loadMessages.busy === id) {
+      loadMessages.busy = null;
+      if (loadMessages.again && id === selected) loadMessages();
+    }
   }
 }
 
@@ -619,6 +644,97 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && selected && !document.querySelector('dialog[open]')) close();
 });
 
+/* Bildirimler */
+
+async function markViewed(list) {
+  const ids = list.filter((s) => s.unseen).map((s) => s.id);
+  if (!ids.length) return;
+  try { await request('/api/viewed', { ids }); refresh(); } catch (error) { toast(error.message, true); }
+}
+
+const notifying = () => 'Notification' in window && Notification.permission === 'granted' && store.read('panel-notify', false);
+
+function renderNotify() {
+  const on = notifying();
+  const label = on ? 'Bildirimler açık' : 'Bildirimleri aç';
+  $('notify').replaceChildren(icon(on ? 'bell-ring' : 'bell-off'));
+  $('notify').title = label;
+  $('notify').setAttribute('aria-label', 'İş bitince bildirim');
+  $('notify').setAttribute('aria-pressed', String(on));
+}
+$('notify').addEventListener('click', async () => {
+  if (notifying()) {
+    store.write('panel-notify', false);
+    toast('Bildirimler kapatıldı');
+  } else if (!('Notification' in window) || (await Notification.requestPermission()) !== 'granted') {
+    toast('Tarayıcı bildirime izin vermiyor. Adres çubuğundaki site ayarlarından bildirimlere izin verin.', true);
+  } else {
+    store.write('panel-notify', true);
+    toast('Bildirimler açıldı. İş bitince, hata verince ya da soru sorunca haber verilecek.');
+  }
+  renderNotify();
+});
+renderNotify();
+
+const HEADLINE = { done: 'Bitti', failed: 'Hata verdi', waiting: 'Sizi bekliyor' };
+function announce(items) {
+  for (const { kind, session: s } of items) {
+    const project = projectOf(s.id);
+    if (!project) continue; // removed from the panel
+    const watching = !document.hidden && document.hasFocus() && selected === s.id;
+    if (watching) { markViewed([s]); continue; }
+    const headline = `${HEADLINE[kind]}: ${s.title}`;
+    toast(headline, kind === 'failed');
+    if (!notifying()) continue;
+    const took = kind === 'waiting' || !s.busySince ? '' : `, ${span(s.finishedAt - s.busySince).replace('şimdi', '1 dakikadan kısa')} sürdü`;
+    const note = new Notification(headline, { body: kind === 'waiting' ? s.activity : `${project.label}${took}`, tag: s.id, renotify: true });
+    note.onclick = () => { window.focus(); note.close(); select(s.id); };
+  }
+}
+
+/* Kalan hak */
+
+const clock = new Intl.DateTimeFormat('tr', { hour: '2-digit', minute: '2-digit' });
+const day = new Intl.DateTimeFormat('tr', { day: 'numeric', month: 'long' });
+const when = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? `bugün ${clock.format(ms)}` : `${day.format(ms)} ${clock.format(ms)}`);
+const amount = (m) => `%${Math.round(m.left)}`;
+
+function renderLimits(list) {
+  $('limits').hidden = !list.length;
+  const tightest = list.flatMap((p) => p.meters.map((m) => ({ ...m, name: p.name }))).sort((a, b) => a.left - b.left)[0];
+  $('limits-short').textContent = tightest ? `En az: ${tightest.name} ${amount(tightest)}` : '';
+  const silent = list.filter((p) => p.unsupported).map((p) => p.name);
+  $('limits-list').replaceChildren(...list.filter((p) => !p.unsupported).map((p) => el('div', { class: 'provider' },
+    el('b', {}, p.name),
+    ...p.meters.map((m) => el('div', { class: `meter${m.left < 5 ? ' out' : m.left < 25 ? ' low' : ''}` },
+      el('span', {}, m.label),
+      el('progress', { max: 100, value: m.left, 'aria-label': `${p.name}, ${m.label}, kalan` }),
+      el('span', { class: 'amount', title: 'Kalan' }, m.text || amount(m)),
+      m.resetsAt && el('small', {}, `${when(m.resetsAt)} yenilenir`))),
+    p.error ? el('p', { class: 'error' }, p.error)
+      : p.loading && !p.meters.length ? el('p', {}, 'Soruluyor, bir dakika sürebilir…')
+        : !p.meters.length && el('p', {}, 'Sınır bilgisi yok'),
+    p.at && Date.now() - p.at > 15 * 60000 && el('p', {}, `${span(Date.now() - p.at)} önceki değer`))),
+  silent.length > 0 && el('p', { class: 'hint' }, `${silent.join(' ve ')} kalan hak bilgisi vermiyor.`),
+  el('button', { type: 'button', class: 'link', onclick: () => loadLimits(true) }, 'Yenile'));
+}
+
+async function loadLimits(force = false) {
+  clearTimeout(loadLimits.timer);
+  let pending = false;
+  if (!document.hidden) {
+    try {
+      const list = await request(`/api/limits${force ? '?force' : ''}`);
+      pending = list.some((p) => p.loading);
+      renderLimits(list);
+    } catch { /* the main refresh reports a lost server */ }
+  }
+  clearTimeout(loadLimits.timer);
+  loadLimits.timer = setTimeout(loadLimits, pending ? 3000 : 60000);
+}
+$('limits').open = store.read('panel-limits', innerWidth > 760);
+$('limits').addEventListener('toggle', () => store.write('panel-limits', $('limits').open));
+
 /* Yenileme */
 
 function insets() {
@@ -646,6 +762,14 @@ function render() {
   universe?.update(projects, filter);
 }
 
+/** Shows the new list and tells the user what is worth telling. */
+function changed() {
+  const items = news(previous, sessions);
+  previous = sessions;
+  render();
+  announce(items);
+}
+
 async function refresh() {
   try {
     const edits = projectEdits;
@@ -654,7 +778,7 @@ async function refresh() {
     if (edits === projectEdits) ({ added, hidden } = state.projects);
     loaded = true;
     refresh.failed = false;
-    render();
+    changed();
   } catch (error) {
     if (error.status === 401) {
       $('list').replaceChildren(el('p', { class: 'empty' }, 'Panel anahtarı yok ya da eski. Paneli “npm start” ile açın.'));
@@ -666,12 +790,64 @@ async function refresh() {
   return true;
 }
 
-async function loop() {
-  if (!document.hidden) {
-    if (!(await refresh())) return;
+/** Runs one update at a time; a change that arrives meanwhile starts exactly one more. */
+async function update() {
+  if (update.busy) { update.again = true; return true; }
+  update.busy = true;
+  let ok = true;
+  do {
+    update.again = false;
+    ok = await refresh();
     // The last message often lands just as the session goes idle, so compare times too.
-    if (selected && (current()?.live || !messagesLoaded || current()?.updatedAt !== messagesAt)) await loadMessages();
-  }
-  setTimeout(loop, POLL);
+    if (ok && selected && (current()?.live || !messagesLoaded || current()?.updatedAt !== messagesAt)) await loadMessages();
+  } while (ok && update.again);
+  update.busy = false;
+  return ok;
 }
+
+let live = false;
+function onChange({ id, key, at, delta, session }) {
+  if (!id || !loaded) return;
+  if (delta !== undefined) {
+    if (id !== selected) return;
+    if (at === 0) writing = { key, text: '' };
+    if (writing?.key !== key || writing.text.length !== at) return void loadMessages(); // joined in the middle
+    writing.text += delta;
+    if (!onChange.frame) onChange.frame = setTimeout(() => { onChange.frame = 0; renderLog(); }, 60);
+    return;
+  }
+  // No timers here: a hidden page has slow ones, and its notifications must not wait.
+  const rest = sessions.filter((s) => s.id !== id);
+  sessions = session ? [...rest, session] : rest;
+  changed();
+  if (id === selected) loadMessages();
+}
+
+async function listen() {
+  try {
+    const response = await fetch('/api/events', { headers: { 'x-panel-token': token } });
+    if (response.status === 401) return;
+    if (!response.ok) throw new Error();
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    live = true;
+    update(); // catch up on what happened while disconnected
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const lines = (buffer + value).split('\n');
+      buffer = lines.pop();
+      for (const line of lines) onChange(JSON.parse(line));
+    }
+  } catch { /* server stopped; polling reports it */ }
+  live = false;
+  setTimeout(listen, 1500);
+}
+
+async function loop() {
+  if (await update()) setTimeout(loop, live ? POLL_LIVE : POLL);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { update(); loadLimits(); } });
 loop();
+listen();
+if (token) loadLimits();

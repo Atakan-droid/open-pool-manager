@@ -3,7 +3,7 @@ import * as THREE from '/vendor/three.module.js';
 import { OrbitControls } from '/vendor/OrbitControls.js';
 import { hash } from '/projects.js';
 
-export const STATUS_COLOR = { running: '#5fe3b2', waiting: '#ffb84d', failed: '#ff6b5e', idle: '#8296a3' };
+export const STATUS_COLOR = { running: '#5fe3b2', waiting: '#ffb84d', failed: '#ff6b5e', done: '#7db8ff', idle: '#8296a3' };
 const MAX_PLANETS = 48;
 const TAU = Math.PI * 2;
 
@@ -406,7 +406,7 @@ export class Universe {
       body.label.dataset.status = session.status;
       const color = new THREE.Color(STATUS_COLOR[session.status]);
       body.mesh.material.uniforms.rim.value.copy(color);
-      body.mesh.material.uniforms.rimPower.value = { running: 1.5, waiting: 1.6, failed: 1.1, idle: 0 }[session.status];
+      body.mesh.material.uniforms.rimPower.value = { running: 1.5, waiting: 1.6, failed: 1.1, done: 1.4, idle: 0 }[session.status];
       body.glow.material.color.copy(color);
       body.ring.material.color.copy(color);
       body.trail.material.color.copy(color);
@@ -572,7 +572,7 @@ export class Universe {
       uniforms.sunColor.value.copy(body.system.color);
       const beat = still ? 0.5 : 0.5 + Math.sin(this.#time * (body.status === 'waiting' ? 3.4 : 2)) * 0.5;
       body.glow.scale.setScalar(body.grow * 5.6);
-      body.glow.material.opacity = { running: 0.3 + beat * 0.16, waiting: 0.34 + beat * 0.3, failed: 0.2, idle: 0 }[body.status];
+      body.glow.material.opacity = { running: 0.3 + beat * 0.16, waiting: 0.34 + beat * 0.3, failed: 0.2, done: 0.3, idle: 0 }[body.status];
       body.ring.scale.setScalar(body.grow * (3 + beat * 0.7));
       body.ring.material.opacity = body.status === 'waiting' ? 0.9 - beat * 0.45 : 0;
     }
@@ -634,7 +634,7 @@ export class Universe {
       else s.label.hidden = true;
     }
     for (const b of this.#bodies.values()) {
-      const rank = b.id === this.#hovered ? 5 : b.id === this.#selected ? 4 : b.status === 'waiting' ? 3 : b.status === 'running' ? 2 : 0;
+      const rank = b.id === this.#hovered ? 5 : b.id === this.#selected ? 4 : b.status === 'waiting' ? 3 : b.status === 'done' ? 2.5 : b.status === 'running' ? 2 : 0;
       if (rank && b.system.shown) add(b.label, b.pivot, b.size * 1.3, rank);
       else b.label.hidden = true;
     }
