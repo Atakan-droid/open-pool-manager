@@ -16,6 +16,7 @@ Open Pool Manager, OpenCode oturumlarını yerel bir masaüstü kontrol paneli o
 - Terminalde oturumu açma
 - Oturum arama ve proje odaklı filtreleme
 - Durum, sağlayıcı ve oturum türü filtreleri
+- Hatalı oturumlar için fallback model ve tekrar deneme
 - Önemli oturumları sabitleme
 - Oturum geçmişini Markdown veya JSON olarak dışa aktarma
 - Oturum şablonlarını kaydetme ve yeniden kullanma

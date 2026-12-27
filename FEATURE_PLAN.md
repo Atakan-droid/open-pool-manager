@@ -26,7 +26,7 @@ Open Pool Manager'ı oturum izleme panelinden, çalışan işleri, maliyetleri, 
 - Çalışan, bekleyen, hatalı, sabit, sona ermiş ve sub-agent filtreleri
 - Oturum title/activity içeriğinde arama
 
-### 4. Oturum fallback ve retry
+### 4. Oturum fallback ve retry — uygulandı
 
 - Ana model hata verirse alternatif model geçişi
 - Oturum başına fallback sırası

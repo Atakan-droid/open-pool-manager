@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 — 2026-12-27
+
+### Added
+
+- Hatalı oturumlar için Tekrar dene aksiyonu
+- Oturum başına fallback model kaydetme
+- Yeniden denemede son kullanıcı komutunu otomatik gönderme
+- Hatalı oturumlarda fallback model seçici
+
 ## 0.7.0 — 2026-12-27
 
 ### Added

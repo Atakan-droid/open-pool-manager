@@ -78,6 +78,7 @@ let projectSignature = '';
 let detailSignature = '';
 const drafts = new Map();
 const pinned = new Set(store.read('panel-pinned-sessions', []));
+const fallbackModels = store.read('panel-fallback-models', {});
 const templates = store.read('panel-session-templates', []);
 const sessionModels = new Map();
 const questions = new Map(); // form id -> its node, so polling never clears a half-written answer
@@ -386,6 +387,15 @@ async function stop(s) {
   }
 }
 
+async function retrySession(session) {
+  const lastUser = [...messages].reverse().find((message) => message.role === 'user');
+  if (!lastUser?.text?.trim()) return toast('Yeniden gönderilecek kullanıcı komutu bulunamadı', true);
+  const fallback = fallbackModels[session.id];
+  const choice = fallback || (session.provider && session.model ? { provider: session.provider, model: session.model } : null);
+  const sent = await act('prompt', { id: session.id, text: lastUser.text, ...(choice ? choice : {}) }, 'Oturum aynı komutla yeniden başlatıldı');
+  if (sent) setTimeout(loadMessages, 500);
+}
+
 async function send(id, box) {
   const text = box.value.trim();
   if (!text || box.disabled) return;
@@ -401,7 +411,7 @@ async function send(id, box) {
   box.focus();
 }
 
-async function openSessionModel(session) {
+async function openSessionModel(session, fallback = false) {
   $('model-session-name').textContent = session.title;
   if (!models.length) {
     try { models = await request('/api/models'); } catch (error) { return toast(error.message, true); }
@@ -417,6 +427,7 @@ async function openSessionModel(session) {
   $('model-provider').onchange = fill;
   $('model-dialog').showModal();
   $('model-dialog').dataset.sessionId = session.id;
+  $('model-dialog').dataset.fallback = String(fallback);
 }
 
 /* Ajanın soruları */
@@ -539,6 +550,8 @@ function renderDetail() {
         fact('coins', s.cost ? `$${s.cost.toFixed(s.cost < 1 ? 3 : 2)}` : null, 'Maliyet')),
       el('div', { class: 'row' },
         el('button', { type: 'button', onclick: () => act('terminal', { id: s.id }, 'Terminal açıldı') }, icon('terminal'), 'Terminalde aç'),
+        s.status === 'failed' && el('button', { type: 'button', class: 'danger', onclick: () => retrySession(s) }, icon('refresh-cw'), 'Tekrar dene'),
+        s.status === 'failed' && el('button', { type: 'button', onclick: () => openSessionModel(s, true) }, icon('sparkles'), 'Fallback model'),
         s.live && el('button', { type: 'button', class: 'danger', onclick: () => stop(s) }, icon('square'), 'Durdur'))),
     el('div', {},
       s.approvals.map((a) => el('div', { class: 'approval' },
@@ -771,9 +784,17 @@ $('model-form').addEventListener('submit', async (event) => {
   const model = $('model-model').value;
   if (!id || !provider || !model) return;
   try {
-    sessionModels.set(id, { provider, model });
+    const choice = { provider, model };
+    if ($('model-dialog').dataset.fallback === 'true') {
+      fallbackModels[id] = choice;
+      store.write('panel-fallback-models', fallbackModels);
+    } else {
+      sessionModels.set(id, choice);
+    }
     $('model-dialog').close();
-    toast(`Oturum modeli seçildi: ${provider}/${model}`);
+    toast($('model-dialog').dataset.fallback === 'true'
+      ? `Fallback modeli kaydedildi: ${provider}/${model}`
+      : `Oturum modeli seçildi: ${provider}/${model}`);
     detailSignature = '';
     renderDetail();
   } catch (error) { toast(error.message, true); }
