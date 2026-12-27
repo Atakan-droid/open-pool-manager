@@ -608,6 +608,42 @@ async function loadMessages() {
   }
 }
 
+function renderPalette() {
+  const query = $('palette-search').value.toLocaleLowerCase('tr').trim();
+  const items = [];
+  for (const project of projects) {
+    if (!query || `${project.label} proje`.toLocaleLowerCase('tr').includes(query)) {
+      items.push(el('button', { type: 'button', class: 'palette-item', role: 'option', onclick: () => { $('palette').close(); openProject(project); } },
+        el('span', { class: 'palette-icon project' }, icon('folder')),
+        el('span', {}, el('b', {}, project.label), el('small', {}, 'Proje'))));
+    }
+  }
+  for (const session of sessions) {
+    const sessionProject = projectOf(session.id)?.label || '';
+    const text = [session.title, sessionProject, session.provider, session.model, session.agent].filter(Boolean).join(' ').toLocaleLowerCase('tr');
+    if (!query || text.includes(query)) {
+      items.push(el('button', { type: 'button', class: 'palette-item', role: 'option', onclick: () => { $('palette').close(); select(session.id); } },
+        el('span', { class: `palette-icon ${session.status}` }, icon(statusIcon(session))),
+        el('span', {}, el('b', {}, session.title), el('small', {}, [sessionProject, session.model].filter(Boolean).join(' · ')))));
+    }
+  }
+  $('palette-results').replaceChildren(...items.slice(0, 30));
+}
+
+$('palette-search').addEventListener('input', renderPalette);
+$('palette-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  $('palette-results').querySelector('button')?.click();
+});
+document.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === 'k') {
+    event.preventDefault();
+    renderPalette();
+    $('palette').showModal();
+    requestAnimationFrame(() => $('palette-search').focus());
+  }
+});
+
 /* Pencereler */
 
 async function submitting(form, errorNode, work) {
@@ -916,6 +952,19 @@ function insets() {
 addEventListener('resize', insets);
 insets();
 
+function renderSummary() {
+  const rows = projects.flatMap((project) => project.sessions);
+  const running = rows.filter((session) => session.status === 'running').length;
+  const waiting = rows.filter((session) => session.status === 'waiting').length;
+  const satellites = rows.filter((session) => session.parentID).length;
+  const cost = rows.reduce((total, session) => total + (session.cost || 0), 0);
+  $('working-summary').hidden = !rows.length;
+  $('summary-running').textContent = String(running);
+  $('summary-waiting').textContent = String(waiting);
+  $('summary-satellites').textContent = String(satellites);
+  $('summary-cost').textContent = cost ? `$${cost.toFixed(cost < 1 ? 3 : 2)}` : '$0';
+}
+
 function render() {
   const all = groupProjects(sessions, added);
   const open = new Set(sessions.flatMap((s) => s.forms.map((f) => f.id)));
@@ -929,6 +978,7 @@ function render() {
   renderProjects();
   renderList();
   renderDetail();
+  renderSummary();
   universe?.update(projects, filter);
 }
 

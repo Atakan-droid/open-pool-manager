@@ -18,6 +18,8 @@ Open Pool Manager, OpenCode oturumlarını yerel bir masaüstü kontrol paneli o
 - Önemli oturumları sabitleme
 - Oturum geçmişini Markdown veya JSON olarak dışa aktarma
 - Oturum şablonlarını kaydetme ve yeniden kullanma
+- Çalışan agent, bekleyen oturum, uydu ve maliyet özeti
+- Ctrl/Cmd+K hızlı oturum/proje komut paleti
 - Three.js ve çizilemeyen tarayıcılarda liste tabanlı kontrol paneli
 
 ## Gereksinimler

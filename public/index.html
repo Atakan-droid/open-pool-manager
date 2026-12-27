@@ -20,6 +20,12 @@
       <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
     </header>
     <div id="connections-popover" class="connections-popover" hidden></div>
+    <div id="working-summary" class="working-summary" aria-label="Çalışan işler özeti" hidden>
+      <div><span class="summary-dot running"></span><b id="summary-running">0</b><small>çalışıyor</small></div>
+      <div><span class="summary-dot waiting"></span><b id="summary-waiting">0</b><small>bekliyor</small></div>
+      <div><span class="summary-dot satellite"></span><b id="summary-satellites">0</b><small>uydu</small></div>
+      <div><b id="summary-cost">$0</b><small>tahmini maliyet</small></div>
+    </div>
     <div class="scroll">
       <section aria-labelledby="projects-title">
         <div class="heading">
@@ -60,6 +66,14 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="palette">
+    <form id="palette-form">
+      <h2>Hızlı geçiş</h2>
+      <input id="palette-search" type="search" placeholder="Oturum veya proje ara" autocomplete="off">
+      <div id="palette-results" class="palette-results" role="listbox" aria-label="Hızlı geçiş sonuçları"></div>
+    </form>
+  </dialog>
 
   <dialog id="confirm">
     <form method="dialog">

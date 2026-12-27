@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 — 2026-12-27
+
+### Added
+
+- Çalışan agent, bekleyen oturum, uydu ve maliyet özeti
+- Ctrl/Cmd+K command palette ile oturum/proje hızlı geçişi
+- Palette içinde oturum status/model/proje görünümü
+- Palette Enter ile ilk sonucu seçme
+
 ## 0.5.0 — 2026-12-27
 
 ### Added
