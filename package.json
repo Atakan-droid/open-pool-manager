@@ -1,6 +1,6 @@
 {
   "name": "agent-panel",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "private": true,
   "description": "OpenCode oturumlarını üç boyutlu bir evren olarak gösteren yerel kontrol paneli",
   "type": "module",

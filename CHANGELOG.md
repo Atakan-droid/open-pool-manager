@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1 — 2026-12-27
+
+### Changed
+
+- Gezegen bildirim kutuları artık yalnız ! yerine `Bitti`, `Soru var` veya `Hata` metni gösterir
+
 ## 0.10.0 — 2026-12-27
 
 ### Added

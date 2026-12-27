@@ -304,7 +304,7 @@ export class Universe {
     pivot.add(mesh, hit, glow, ring);
     const badge = document.createElement('span');
     badge.className = 'unread-badge';
-    badge.textContent = '!';
+    badge.textContent = 'Bitti';
     badge.hidden = true;
     const label = this.#label('planet');
     label.append(badge);
@@ -407,6 +407,7 @@ export class Universe {
     const base = (host ? 0.9 : 0.42) / Math.sqrt(orbit / 5);
     body.speed = base * (session.status === 'running' ? 0.75 : 0.16);
     body.badge.hidden = !session.alert;
+    body.badge.textContent = session.status === 'waiting' ? 'Soru var' : session.status === 'failed' ? 'Hata' : 'Bitti';
     body.badge.className = `unread-badge ${session.status === 'waiting' ? 'waiting' : session.status === 'failed' ? 'failed' : 'done'}`;
     body.label.replaceChildren(body.badge, document.createTextNode(session.title));
     if (body.status !== session.status) {

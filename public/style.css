@@ -58,7 +58,7 @@ textarea { resize: vertical; }
 .tag { position: absolute; top: 0; left: 0; pointer-events: auto; border: 0; background: none; padding: 2px 8px; font-size: 13px; line-height: 20px; max-width: 240px; display: block; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 6px var(--space), 0 0 3px var(--space), 0 1px 2px var(--space); transition: none; }
 .tag.star { font-weight: 650; font-size: 14px; }
 .tag.planet { border-radius: 6px; background: rgb(5 9 13 / .72); }
-.unread-badge { position: absolute; right: -10px; top: -11px; width: 22px; height: 22px; display: grid; place-items: center; border: 2px solid var(--space); border-radius: 50%; background: var(--done); color: #071018; font-size: 13px; font-weight: 900; line-height: 1; box-shadow: 0 4px 14px rgb(0 0 0 / .45); }
+.unread-badge { position: absolute; right: -10px; top: -13px; min-width: 48px; height: 22px; display: grid; place-items: center; padding: 0 7px; border: 2px solid var(--space); border-radius: 999px; background: var(--done); color: #071018; font-size: 11px; font-weight: 800; line-height: 1; white-space: nowrap; box-shadow: 0 4px 14px rgb(0 0 0 / .45); }
 .unread-badge.waiting { background: var(--waiting); }
 .unread-badge.failed { background: var(--failed); }
 .unread-badge.done { background: var(--done); }
