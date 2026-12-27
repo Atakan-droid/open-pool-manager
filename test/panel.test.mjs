@@ -11,7 +11,7 @@ import { claudeMeters, codexMeters, copilotMeters, createLimits, openrouterMeter
 import { news } from '../public/notices.js';
 import { panelStatus, promptBody, restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
 import { buildAnswer, visibleFields } from '../public/forms.js';
-import { groupProjects } from '../public/projects.js';
+import { groupProjects, sessionNeedsAlert } from '../public/projects.js';
 
 const TOKEN = 't'.repeat(64);
 
@@ -136,6 +136,13 @@ test('session status follows active and waiting signals first', () => {
 
 test('completed tool history does not keep a session running', async () => {
   assert.equal(restingStatus({ parentID: null, outcome: 'succeeded', time: { idle: null, viewed: null } }).status, 'idle');
+});
+
+test('finished and waiting sessions keep readable planet alerts', () => {
+  assert.equal(sessionNeedsAlert({ id: 'done', status: 'done', unseen: true }, new Set()), true);
+  assert.equal(sessionNeedsAlert({ id: 'waiting', status: 'waiting', unseen: false }, new Set()), true);
+  assert.equal(sessionNeedsAlert({ id: 'done', status: 'done', unseen: true }, new Set(['done'])), false);
+  assert.equal(sessionNeedsAlert({ id: 'idle', status: 'idle', unseen: false }, new Set()), false);
 });
 
 test('only real news is announced', () => {

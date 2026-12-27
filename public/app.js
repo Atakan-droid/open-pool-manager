@@ -1,5 +1,5 @@
 // Session text is untrusted output, so it only ever reaches the page through text nodes.
-import { folderName, groupProjects, projectId } from '/projects.js';
+import { folderName, groupProjects, projectId, sessionNeedsAlert } from '/projects.js';
 import { buildAnswer, visibleFields } from '/forms.js';
 import { news } from '/notices.js';
 import { Universe } from '/universe.js';
@@ -1228,8 +1228,7 @@ function render() {
   for (const id of questions.keys()) if (!open.has(id)) questions.delete(id);
   projects = all.filter((p) => !hidden.includes(p.id));
   for (const project of projects) for (const session of project.sessions) {
-    if (!readAlerts.has(session.id) && (session.status === 'waiting' || session.status === 'failed' || session.unseen)) session.alert = true;
-    else session.alert = false;
+    session.alert = sessionNeedsAlert(session, readAlerts);
   }
   removed = all.filter((p) => hidden.includes(p.id));
   if (loaded) {

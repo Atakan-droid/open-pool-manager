@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.3 — 2026-12-27
+
+### Changed
+
+- Gezegenler artık farklı yükseklik katmanlarında ve eşsiz açılarda döner
+- Durmuş/session idle gezegenler çok daha yavaş, tam olarak birbirinin üstünden geçmeden hareket eder
+- Sub-agent uydu gezegenleri farklı y offsetleriyle gösterilir
+
 ## 0.10.2 — 2026-12-27
 
 ### Fixed

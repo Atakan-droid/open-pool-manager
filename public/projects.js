@@ -12,6 +12,12 @@ export const hash = (text) => {
 export const projectId = (path) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLocaleLowerCase('en');
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 
+export const sessionNeedsAlert = (session, readAlerts) => {
+  if (!session) return false;
+  if (readAlerts?.has(session.id)) return false;
+  return session.status === 'waiting' || session.status === 'failed' || Boolean(session.unseen);
+};
+
 /**
  * Groups sessions by folder. A session inside a folder the user added belongs to that project;
  * otherwise its own folder is the project. Subagents always follow their parent.

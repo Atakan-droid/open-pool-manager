@@ -310,7 +310,7 @@ export class Universe {
     label.append(badge);
     const body = {
       id: session.id, pivot, mesh, hit, glow, ring, trail, texture, label,
-      angle: (seed % 6283) / 1000, orbit: 0, size: 0.5, grow: 0.001, speed: 0.1, status: null, moon: false, parent: null, badge,
+      angle: (seed % 6283) / 1000, orbit: 0, height: 0, size: 0.5, grow: 0.001, speed: 0.1, status: null, moon: false, parent: null, badge,
     };
     body.label.addEventListener('click', () => this.onSession(session.id));
     this.#bodies.set(session.id, body);
@@ -403,10 +403,11 @@ export class Universe {
     if (body.pivot.parent !== seat) seat.add(body.pivot, body.trail);
     if (angle !== null && body.orbit !== orbit) body.angle = angle; // spread over a ring on arrival
     Object.assign(body, { system, parent: host, moon: Boolean(host), orbit });
+    body.height = host ? (((hash(session.id) % 5) - 2) * 0.14) : (((hash(session.id) % 9) - 4) * 0.28);
     body.size = host ? (session.status === 'running' ? 0.34 : 0.24) : Math.min(1.15, 0.42 + Math.log10(1 + session.tokens / 1000) * 0.15);
     const base = (host ? 0.9 : 0.42) / Math.sqrt(orbit / 5);
-    body.speed = base * (session.status === 'running' ? 0.75 : 0.16);
-    body.badge.hidden = !session.alert;
+    body.speed = base * (session.status === 'running' ? 0.75 : session.status === 'waiting' ? 0.1 : session.status === 'done' ? 0.035 : 0.06);
+    body.badge.hidden = !(session.alert === true || (session.alert === undefined && (session.unseen || session.status === 'waiting' || session.status === 'failed')));
     body.badge.textContent = session.status === 'waiting' ? 'Soru var' : session.status === 'failed' ? 'Hata' : 'Bitti';
     body.badge.className = `unread-badge ${session.status === 'waiting' ? 'waiting' : session.status === 'failed' ? 'failed' : 'done'}`;
     body.label.replaceChildren(body.badge, document.createTextNode(session.title));
@@ -579,7 +580,7 @@ export class Universe {
       body.grow += (body.size - body.grow) * ease;
       const x = Math.cos(body.angle) * body.orbit;
       const z = Math.sin(body.angle) * body.orbit;
-      body.pivot.position.set(x, 0, z);
+      body.pivot.position.set(x, body.height + Math.sin(body.angle * 1.7) * (body.moon ? 0.08 : 0.16), z);
       body.mesh.scale.setScalar(body.grow);
       body.mesh.rotation.y = this.#time * 0.25 + body.orbit;
       body.hit.scale.setScalar(body.grow + (body.moon ? 0.2 : 0.55));
