@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PanelError, cached, which } from './util.mjs';
@@ -62,8 +62,19 @@ function openTerminal(command, cwd) {
     .unref();
 }
 
-export function createApp({ source, token, port, terminal = openTerminal }) {
+const isPaths = (value) => Array.isArray(value) && value.length <= 500 && value.every((x) => typeof x === 'string' && x.length < 1000);
+
+/** `settings` is the file that remembers which projects the user added or removed. */
+export function createApp({ source, token, port, settings, terminal = openTerminal }) {
   let sessions = new Map();
+
+  const loadProjects = async () => {
+    try {
+      const { added, hidden } = JSON.parse(await readFile(settings, 'utf8'));
+      if (isPaths(added) && isPaths(hidden)) return { added, hidden };
+    } catch { /* first run, or an unreadable file: show everything */ }
+    return { added: [], hidden: [] };
+  };
 
   const state = cached(1000, async () => {
     const list = await source.list();
@@ -102,6 +113,10 @@ export function createApp({ source, token, port, terminal = openTerminal }) {
       const session = await find(id);
       terminal(source.terminal(session), session.cwd);
     },
+    async projects({ added, hidden }) {
+      if (!isPaths(added) || !isPaths(hidden)) throw new PanelError('Geçersiz proje listesi');
+      await writeFile(settings, JSON.stringify({ added, hidden }, null, 2));
+    },
     folder: async ({ cwd }) => ({ cwd: await folder(cwd) }),
     async create({ cwd, text, provider, model }) {
       const directory = await folder(cwd);
@@ -138,7 +153,7 @@ export function createApp({ source, token, port, terminal = openTerminal }) {
         return reply(200, edit(await readFile(path, 'utf8')), JS, 'private, max-age=86400');
       }
       if (!same(req.headers['x-panel-token'], token)) throw new PanelError('Panel anahtarı geçersiz', 401);
-      if (req.method === 'GET' && url.pathname === '/api/state') return reply(200, await state());
+      if (req.method === 'GET' && url.pathname === '/api/state') return reply(200, { ...await state(), projects: await loadProjects() });
       if (req.method === 'GET' && url.pathname === '/api/models') {
         return reply(200, await source.models());
       }

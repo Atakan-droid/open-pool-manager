@@ -8,7 +8,8 @@ export const hash = (text) => {
   return h >>> 0;
 };
 
-const norm = (path) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLocaleLowerCase('en');
+/** The id of a folder's project: the same folder always gives the same id. */
+export const projectId = (path) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLocaleLowerCase('en');
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 
 /**
@@ -18,7 +19,7 @@ export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) |
 export function groupProjects(sessions, added = []) {
   const projects = new Map();
   const ensure = (cwd, isAdded = false) => {
-    const id = norm(cwd);
+    const id = projectId(cwd);
     if (!projects.has(id)) projects.set(id, { id, cwd, name: folderName(cwd), added: isAdded, sessions: [] });
     return projects.get(id);
   };
@@ -34,7 +35,7 @@ export function groupProjects(sessions, added = []) {
   };
   for (const session of sessions) {
     const cwd = rootOf(session).cwd;
-    const path = norm(cwd);
+    const path = projectId(cwd);
     const home = roots.find((p) => path === p.id || path.startsWith(p.id + '\\'));
     (home || ensure(cwd)).sessions.push(session);
   }

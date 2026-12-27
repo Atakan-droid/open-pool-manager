@@ -28,7 +28,7 @@ async function loadToken() {
 }
 
 const token = await loadToken();
-const server = createApp({ source: opencode, token, port });
+const server = createApp({ source: opencode, token, port, settings: join(home, 'projects.json') });
 
 server.on('error', (error) => {
   console.error(error.code === 'EADDRINUSE' ? `${port} portu dolu. Panel zaten açık olabilir; değilse PANEL_PORT ile başka port verin.` : error.message);

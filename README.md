@@ -14,7 +14,8 @@ npm start
 ## Kullanım
 
 - **Proje filtresi:** Soldaki projeye ya da evrendeki yıldıza tıklayın. Birden fazla proje seçilebilir, seçim hatırlanır.
-- **Proje ekleme:** Projeler başlığındaki klasör düğmesiyle eklenir. Alt klasörlerdeki oturumlar da o projede toplanır. Eklenen projeler yalnızca bu tarayıcıda saklanır.
+- **Proje ekleme:** Projeler başlığındaki klasör düğmesiyle eklenir. Alt klasörlerdeki oturumlar da o projede toplanır. 
+- **Proje kaldırma:** Projenin yanındaki çarpı onu panelden gizler, oturumlarını silmez. Listenin altındaki "Kaldırılan projeler" bölümünden geri gelir. Tercihler `~/.agent-panel/projects.json` dosyasındadır.
 - **Oturum:** Gezegene ya da listedeki satıra tıklayın. Konuşma, komut kutusu, durdurma ve terminalde açma sağda görünür.
 - **Renkler:** Yeşil çalışıyor, turuncu sizi bekliyor, kırmızı hata verdi. Gezegenin boyu kullandığı token ile artar.
 - **Kamera:** Sürükleyince döner, tekerlek yakınlaştırır, Esc genel görünüme döner.

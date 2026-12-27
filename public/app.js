@@ -1,5 +1,5 @@
 // Session text is untrusted output, so it only ever reaches the page through text nodes.
-import { groupProjects } from '/projects.js';
+import { groupProjects, projectId } from '/projects.js';
 import { Universe } from '/universe.js';
 
 const $ = (id) => document.getElementById(id);
@@ -56,10 +56,13 @@ if (location.hash.length > 20) {
 }
 const token = localStorage.getItem('panel-token') || '';
 const filter = new Set(store.read('panel-filter', []));
-let added = store.read('panel-projects', []);
+let added = [];
+let hidden = [];
+let projectEdits = 0;
 
 let sessions = [];
 let projects = [];
+let removed = [];
 let loaded = false;
 let selected = null;
 let messages = [];
@@ -200,7 +203,7 @@ function sun(color) {
 
 function renderProjects() {
   const count = (p, status) => p.sessions.filter((s) => s.status === status).length;
-  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting')]), [...filter]]);
+  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting')]), [...filter], removed.map((p) => [p.id, p.label, p.sessions.length])]);
   if (signature === projectSignature) return;
   projectSignature = signature;
   $('all').hidden = !filter.size;
@@ -216,18 +219,42 @@ function renderProjects() {
         waiting > 0 && el('span', { class: 'badge waiting', title: `${waiting} oturum sizi bekliyor` }, icon('hourglass'), String(waiting)),
         running > 0 && el('span', { class: 'badge running', title: `${running} oturum çalışıyor` }, icon('sparkles'), String(running)),
         el('span', { class: 'count', title: `${p.sessions.length} oturum` }, String(p.sessions.length))),
-      p.added && el('button', { type: 'button', class: 'drop', title: 'Eklenen projeyi kaldır', 'aria-label': `${p.label} projesini kaldır`, onclick: () => removeProject(p) }, icon('x')));
+      el('button', { type: 'button', class: 'drop', title: 'Panelden kaldır (oturumlar silinmez)', 'aria-label': `${p.label} projesini kaldır`, onclick: () => removeProject(p) }, icon('x')));
   }));
+  $('removed').hidden = !removed.length;
+  $('removed').querySelector('summary').textContent = `Kaldırılan projeler (${removed.length})`;
+  $('removed').querySelector('div').replaceChildren(...removed.map((p) => el('div', { class: 'project', title: p.cwd },
+    el('span', { class: 'name' }, `${p.label}, ${p.sessions.length} oturum`),
+    el('button', { type: 'button', class: 'link', 'aria-label': `${p.label} projesini geri getir`, onclick: () => restoreProject(p) }, 'Geri getir'))));
   if (focused) $('projects').querySelector(`[data-project="${CSS.escape(focused)}"]`)?.focus();
 }
 
-function removeProject(project) {
-  added = added.filter((cwd) => cwd !== project.cwd);
-  store.write('panel-projects', added);
+async function saveProjects(next) {
+  projectEdits++; // a poll that started earlier must not bring the old list back
+  await request('/api/projects', next);
+  ({ added, hidden } = next);
+  projectEdits++;
+}
+
+async function restoreProject(project) {
+  try {
+    await saveProjects({ added, hidden: hidden.filter((id) => id !== project.id) });
+  } catch (error) { return toast(error.message, true); }
+  render();
+  toast(`${project.label} geri geldi`);
+}
+
+async function removeProject(project) {
+  try {
+    await saveProjects(project.sessions.length
+      ? { added, hidden: [...hidden, project.id] }
+      : { added: added.filter((cwd) => projectId(cwd) !== project.id), hidden });
+  } catch (error) { return toast(error.message, true); }
+  if (project.sessions.some((s) => s.id === selected)) close();
   filter.delete(project.id);
   store.write('panel-filter', [...filter]);
   render();
-  toast(`${project.label} kaldırıldı. Oturumları silinmedi.`);
+  toast(`${project.label} panelden kaldırıldı. Oturumları silinmedi.`);
 }
 
 /* Oturum listesi */
@@ -257,7 +284,7 @@ function groups(rows) {
 
 function renderList() {
   const rows = visible();
-  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded]);
+  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded, projects.length]);
   if (signature === listSignature) return;
   listSignature = signature;
   const focused = document.activeElement?.dataset?.id;
@@ -273,9 +300,10 @@ function renderList() {
   el('span', { class: 'time' }, timeOf(s))))] : []);
   const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Son oturumlar', rest)];
   $('list').replaceChildren(...(nodes.length ? nodes : [el('p', { class: 'empty' },
-    !loaded ? 'Oturumlar yükleniyor…' : $('search').value ? 'Aramanıza uyan oturum yok.' : 'Bu projede henüz oturum yok. “Yeni oturum” ile başlatabilirsiniz.')]));
+    !loaded ? 'Oturumlar yükleniyor…' : !projects.length ? 'Evren boş. İzlemek istediğiniz projenin klasörünü ekleyin.' : $('search').value ? 'Aramanıza uyan oturum yok.' : 'Bu projede henüz oturum yok. “Yeni oturum” ile başlatabilirsiniz.',
+    loaded && !projects.length && el('div', {}, el('button', { type: 'button', onclick: () => $('add').click() }, icon('folder-plus'), 'Proje ekle')))]));
   if (focused) $('list').querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
-  const count = sessions.filter((s) => s.status === 'waiting').length;
+  const count = projects.flatMap((p) => p.sessions).filter((s) => s.status === 'waiting').length;
   document.title = count ? `(${count}) Agent Panel` : 'Agent Panel';
 }
 
@@ -446,9 +474,10 @@ $('add-form').addEventListener('submit', (event) => {
   event.preventDefault();
   submitting(event.target, $('add-error'), async () => {
     const { cwd } = await request('/api/folder', { cwd: $('add-cwd').value.trim().replace(/^"|"$/g, '') });
-    if (added.some((x) => x.toLowerCase() === cwd.toLowerCase())) throw new Error('Bu proje zaten ekli');
-    added = [...added, cwd];
-    store.write('panel-projects', added);
+    const id = projectId(cwd);
+    const known = added.some((x) => projectId(x) === id);
+    if (known && !hidden.includes(id)) throw new Error('Bu proje zaten ekli');
+    await saveProjects({ added: known ? added : [...added, cwd], hidden: hidden.filter((x) => x !== id) });
     render();
     toast('Proje evrene eklendi');
   });
@@ -484,6 +513,8 @@ $('create-form').addEventListener('submit', (event) => {
     const { id } = await request('/api/create', { cwd: $('c-cwd').value.trim(), text: $('c-text').value, provider, model: provider && $('c-model').value.trim() });
     $('c-text').value = '';
     await refresh();
+    const home = removed.find((p) => p.sessions.some((s) => s.id === id));
+    if (home) await restoreProject(home); // a session started here must be visible
     toast('Oturum başladı');
     if (sessions.some((s) => s.id === id)) select(id);
   });
@@ -509,7 +540,9 @@ addEventListener('resize', insets);
 insets();
 
 function render() {
-  projects = groupProjects(sessions, added);
+  const all = groupProjects(sessions, added);
+  projects = all.filter((p) => !hidden.includes(p.id));
+  removed = all.filter((p) => hidden.includes(p.id));
   if (loaded) {
     // A project whose last session was deleted must not keep hiding everything else.
     for (const id of [...filter]) if (!projects.some((p) => p.id === id)) filter.delete(id);
@@ -522,7 +555,10 @@ function render() {
 
 async function refresh() {
   try {
-    ({ sessions } = await request('/api/state'));
+    const edits = projectEdits;
+    const state = await request('/api/state');
+    sessions = state.sessions;
+    if (edits === projectEdits) ({ added, hidden } = state.projects);
     loaded = true;
     refresh.failed = false;
     render();

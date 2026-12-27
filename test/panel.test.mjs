@@ -4,6 +4,7 @@ import { request } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createApp } from '../server/app.mjs';
 import { describeInput } from '../server/util.mjs';
 import { toMessages, lastActivity } from '../server/opencode.mjs';
@@ -13,6 +14,9 @@ const TOKEN = 't'.repeat(64);
 
 async function panel(t) {
   const calls = [];
+  const dir = mkdtempSync(join(tmpdir(), 'panel-'));
+  const settings = join(dir, 'projects.json');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = {
     list: async () => [{ id: 'a', cwd: tmpdir(), live: true }, { id: 'idle', cwd: tmpdir(), live: false }],
     models: async () => [{ id: 'm', provider: 'p' }],
@@ -27,7 +31,7 @@ async function panel(t) {
   await new Promise((r) => probe.once('listening', r));
   const { port } = probe.address();
   await new Promise((r) => probe.close(r));
-  const server = createApp({ source, token: TOKEN, port, terminal: (...a) => calls.push(['terminal', ...a]) });
+  const server = createApp({ source, token: TOKEN, port, settings, terminal: (...a) => calls.push(['terminal', ...a]) });
   await new Promise((r) => server.listen(port, '127.0.0.1', r));
   t.after(() => server.close());
   const call = (method, path, { body, token = TOKEN, host = `127.0.0.1:${port}`, type = 'application/json' } = {}) =>
@@ -40,7 +44,7 @@ async function panel(t) {
       req.on('error', reject);
       req.end(body ? JSON.stringify(body) : undefined);
     });
-  return { call, calls };
+  return { call, calls, settings };
 }
 
 test('rejects a wrong token, a foreign host and non-JSON posts', async (t) => {
@@ -78,6 +82,19 @@ test('new sessions and added projects need a real folder', async (t) => {
   assert.equal(calls.length, 0);
   assert.equal((await create({ provider: 'openrouter', model: 'z-ai/glm-5.3:free' })).body.id, 'new');
   assert.equal((await call('POST', '/api/folder', { body: { cwd: tmpdir() } })).body.cwd, tmpdir());
+});
+
+test('added and removed projects are remembered', async (t) => {
+  const { call, settings } = await panel(t);
+  const read = async () => (await call('GET', '/api/state')).body.projects;
+  assert.deepEqual(await read(), { added: [], hidden: [] });
+  const next = { added: ['D:\\a'], hidden: ['c:\\b'] };
+  assert.equal((await call('POST', '/api/projects', { body: next })).status, 200);
+  assert.deepEqual(await read(), next);
+  assert.equal((await call('POST', '/api/projects', { body: { added: 'x', hidden: [] } })).status, 400);
+  assert.deepEqual(await read(), next);
+  writeFileSync(settings, '{broken');
+  assert.deepEqual(await read(), { added: [], hidden: [] });
 });
 
 test('the page gets Three.js with an import path a browser can follow', async (t) => {
