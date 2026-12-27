@@ -499,6 +499,9 @@ function fillTargets(session = null) {
   $('s-target').replaceChildren(el('option', { value: NEW_SESSION }, 'Bu iş için yeni oturum'),
     ...[session, ...roots].filter(Boolean).map((s) => el('option', { value: s.id }, s === session ? `Seçtiğiniz oturum: ${s.title}` : s.title)));
   $('s-model-row').hidden = false;
+  // Without a model OpenCode picks one by itself, which may be one the account cannot use.
+  const known = [session, ...roots].find((s) => s?.provider && s.model);
+  $('s-model').value = known ? `${known.provider}/${known.model}` : '';
 }
 function showWhen() {
   for (const node of document.querySelectorAll('[data-when]')) node.hidden = !node.dataset.when.split(' ').includes($('s-kind').value);

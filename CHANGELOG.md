@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.0 — 2026-12-27
+
+### Added
+
+- Gezegenin üzerine gelince özet kartı: durum, son komutunuz, son yanıt ve projede sıradaki zamanlanmış iş
+- Proje bazlı zamanlanmış işler: her gün, hafta içi, haftada bir, bir kez, aralıkla veya cron. Listeden çalıştırılır, duraklatılır, sürdürülür ve silinir
+- İş kendi oturumunda ya da seçilen oturumda çalışır; model, projede en son kullanılan modelle dolu gelir
+
+### Fixed
+
+- Zamanlanmış komutlar ve model hataları oturum konuşmasında görünür
+- OpenCode hataları ham JSON yerine mesaj olarak gösterilir
+
 ## 0.10.4 — 2026-12-27
 
 ### Changed

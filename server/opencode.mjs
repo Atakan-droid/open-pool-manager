@@ -5,6 +5,9 @@ import { PanelError, block, cached, clip, describeInput, which } from './util.mj
 
 const registration = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'opencode', 'service.json');
 
+/** OpenCode wraps its errors in JSON; people only need the message. */
+const reason = (text) => { try { return JSON.parse(text).message || text; } catch { return text; } };
+
 async function api(method, path, body, timeout = 20000) {
   let service;
   try { service = JSON.parse(await readFile(registration, 'utf8')); } catch {
@@ -25,7 +28,7 @@ async function api(method, path, body, timeout = 20000) {
     throw new PanelError(error.name === 'TimeoutError' ? 'OpenCode zamanında yanıt vermedi' : 'OpenCode servisine ulaşılamadı', 503);
   }
   const text = await response.text();
-  if (!response.ok) throw Object.assign(new PanelError(`OpenCode: ${clip(text, 300) || response.status}`, 502), { missing: response.status === 404 });
+  if (!response.ok) throw Object.assign(new PanelError(`OpenCode: ${clip(reason(text), 300) || response.status}`, 502), { missing: response.status === 404 });
   return text ? JSON.parse(text) : null;
 }
 
@@ -74,11 +77,14 @@ export function restingStatus(session, now = Date.now()) {
 
 const at = (id) => `/api/session/${encodeURIComponent(id)}`;
 
+/** Scheduled prompts are stored as notes from the system, yet they are what the user asked for. */
+const isScheduled = (row) => row.type === 'synthetic' && row.metadata?.source === 'automation';
+
 export function toMessages(rows) {
   const out = [];
   for (const row of rows) {
     const time = row.time?.created;
-    if (row.type === 'user') out.push({ id: row.id, role: 'user', text: block(row.text), at: time });
+    if (row.type === 'user' || isScheduled(row)) out.push({ id: row.id, role: 'user', text: block(row.text), at: time });
     if (row.type !== 'assistant') continue;
     (row.content || []).forEach((part, i) => {
       const id = `${row.id}:${i}`;
@@ -93,6 +99,7 @@ export function toMessages(rows) {
         });
       }
     });
+    if (row.finish === 'error' && row.error?.message) out.push({ id: `${row.id}:error`, role: 'assistant', text: `Hata: ${block(row.error.message, 2000)}`, at: time });
   }
   return out;
 }
@@ -241,7 +248,9 @@ export const opencode = {
 
   /** The last thing the user asked for. It can be far behind the latest messages, so it is read by type. */
   async lastPrompt(session) {
-    const { data: [row] } = await api('GET', `${at(session.id)}/message?type=user&limit=1&order=desc`);
+    const read = async (type, limit) => (await api('GET', `${at(session.id)}/message?type=${type}&limit=${limit}&order=desc`)).data;
+    const [typed, notes] = await Promise.all([read('user', 1), read('synthetic', 5)]);
+    const [row] = [...typed, ...notes.filter(isScheduled)].sort((a, b) => b.time.created - a.time.created);
     return row ? { text: clip(row.text, 600), at: row.time.created } : null;
   },
 

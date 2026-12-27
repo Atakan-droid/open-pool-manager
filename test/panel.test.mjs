@@ -348,3 +348,13 @@ test('a schedule belongs to the project of its session, or else of its folder', 
   assert.equal(name({ sessionID: null, cwd: 'C:/X/sub/deep' }), 'x');
   assert.equal(name({ sessionID: null, cwd: 'C:\\xy' }), undefined);
 });
+
+test('scheduled prompts read as commands, and a failed turn says why', () => {
+  const messages = toMessages([
+    { id: '1', type: 'synthetic', text: 'rapor yaz', metadata: { source: 'automation' }, time: { created: 1 } },
+    { id: '2', type: 'synthetic', text: 'iç not', time: { created: 2 } },
+    { id: '3', type: 'assistant', content: [], finish: 'error', error: { message: 'model yok' }, time: { created: 3 } },
+  ]);
+  assert.deepEqual(messages.map((m) => [m.role, m.text]), [['user', 'rapor yaz'], ['assistant', 'Hata: model yok']]);
+  assert.equal(lastActivity(messages), 'Hata: model yok');
+});

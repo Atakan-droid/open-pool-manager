@@ -13,6 +13,8 @@ Open Pool Manager, OpenCode oturumlarını yerel bir masaüstü kontrol paneli o
 - Windows masaüstü bildirimleri
 - Oturum izinleri ve OpenCode sorularını panel içinden yanıtlama
 - Proje ekleme, gizleme ve geri getirme
+- Gezegenin üzerine gelince durum ve son komut özeti
+- Proje bazlı zamanlanmış işler
 - Terminalde oturumu açma
 - Oturum arama ve proje odaklı filtreleme
 - Önceki oturumlar açılır/kapanır dropdown ve özel arama alanı
@@ -75,6 +77,13 @@ npm start
 - Yıldızla eşleşen proje görünümüne odaklanır.
 - Oturum listesi seçili projeyi filtreler.
 - Üstteki “Filtreyi temizle” ile tüm projeler tekrar gösterilir.
+
+### İş zamanlama
+
+- Gezegen kartındaki, oturum panelindeki veya soldaki “Zamanlanmış işler” bölümündeki düğmeyle iş oluşturun.
+- İşleri OpenCode'un kendi otomasyon özelliği çalıştırır; panelin açık kalması gerekmez, OpenCode servisinin çalışması gerekir.
+- Servis kapalıyken kaçırılan saat, servis açılınca bir kez çalışır.
+- OpenCode bu API'yi deneysel sayar; sürüm yükseltince bir deneme işi çalıştırın.
 
 ### Model değiştirme
 
