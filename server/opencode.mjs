@@ -126,19 +126,21 @@ async function describe(s, on) {
   let action = null;
   let approvals = [];
   let forms = [];
+  const messages = await readMessages(s.id, 10).catch(() => glance(s.id));
+  activity = lastActivity(messages);
+  const last = messages.at(-1);
+  action = last?.role === 'tool' ? last.name : null;
+  const lastTool = messages.findLast((m) => m.role === 'tool');
+  const now = Date.now();
+  if (!on && (lastTool?.status === 'running' || lastTool?.status === 'pending') && lastTool.at && now - lastTool.at < 60000) on = true;
   if (on) {
-    const [messages, permission, form] = await Promise.all([
-      glance(s.id),
+    const [permission, form] = await Promise.all([
       api('GET', `${at(s.id)}/permission`).catch(() => ({ data: [] })),
       api('GET', `${at(s.id)}/form`).catch(() => ({ data: [] })),
     ]);
-    activity = lastActivity(messages);
-    const last = messages.at(-1);
-    action = last?.role === 'tool' ? last.name : null;
     approvals = permission.data.map((p) => ({ id: p.id, text: p.message || `${p.action}: ${p.resources.join(', ')}` }));
     forms = form.data;
   }
-  if (!on) latest.delete(s.id);
   const resting = restingStatus(s);
   return {
     id: s.id, parentID: s.parentID || null, title: s.title || 'Adsız oturum', agent: s.agent, cwd: s.location.directory,
@@ -153,8 +155,19 @@ async function describe(s, on) {
   };
 }
 
+const mcp = cached(10000, async () => {
+  const result = await api('GET', '/api/mcp');
+  const rows = Array.isArray(result) ? result : (result.data || []);
+  return rows.map((row) => ({
+    name: row.name,
+    status: row.status?.status || 'unknown',
+    error: row.status?.error ? clip(row.status.error, 300) : null,
+  }));
+});
+
 export const opencode = {
   models,
+  mcp,
   subscribe,
 
   /** Connected providers and their secrets; these never leave the server. */
@@ -173,9 +186,15 @@ export const opencode = {
     const running = new Set(Object.keys(active.data));
     const rows = new Map(recent.data.map((s) => [s.id, s]));
     // Active sessions and their parents must show even when they are not in the recent page.
-    const need = [...running, ...recent.data.filter((s) => running.has(s.id) && s.parentID).map((s) => s.parentID)];
-    await Promise.all(need.filter((id) => !rows.has(id)).map(async (id) => {
+    const need = [...running];
+    await Promise.all(need.map(async (id) => {
+      if (rows.has(id)) return;
       try { rows.set(id, (await api('GET', at(id))).data); } catch { /* deleted meanwhile */ }
+    }));
+    const loaded = [...running].map((id) => rows.get(id)).filter(Boolean);
+    await Promise.all(loaded.filter((s) => s.parentID).map(async (s) => {
+      if (rows.has(s.parentID)) return;
+      try { rows.set(s.parentID, (await api('GET', at(s.parentID))).data); } catch { /* deleted meanwhile */ }
     }));
     return Promise.all([...rows.values()].map((s) => describe(s, running.has(s.id))));
   },
@@ -191,7 +210,11 @@ export const opencode = {
 
   messages: (session) => readMessages(session.id, 60),
 
-  prompt: (session, text) => api('POST', `${at(session.id)}/prompt`, { text, delivery: 'steer' }),
+  prompt: (session, text, model) => api('POST', `${at(session.id)}/prompt`, {
+    text,
+    delivery: 'steer',
+    ...(model?.provider && model?.id ? { model: { providerID: model.provider, id: model.id } } : {}),
+  }),
 
   async stop(session) {
     const { interrupted } = await api('POST', `${at(session.id)}/interrupt`);

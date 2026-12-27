@@ -381,9 +381,10 @@ export class Universe {
 
   #moons(parent, sessions, system, alive) {
     if (alive.size > 1500) return;
-    sessions.filter((s) => s.parentID === parent.id && !alive.has(s.id)).forEach((moon, i) => {
+    sessions.filter((s) => s.parentID === parent.id).forEach((moon, i) => {
       const host = this.#bodies.get(parent.id);
-      this.#place(moon, system, host, host.size + 0.75 + (i % 4) * 0.42, alive);
+      const runningOffset = moon.status === 'running' ? 0.55 : 0;
+      this.#place(moon, system, host, host.size + 0.75 + (i % 4) * 0.42 + runningOffset, alive);
       this.#moons(moon, sessions, system, alive);
     });
   }
@@ -396,7 +397,7 @@ export class Universe {
     if (body.pivot.parent !== seat) seat.add(body.pivot, body.trail);
     if (angle !== null && body.orbit !== orbit) body.angle = angle; // spread over a ring on arrival
     Object.assign(body, { system, parent: host, moon: Boolean(host), orbit });
-    body.size = host ? 0.24 : Math.min(1.15, 0.42 + Math.log10(1 + session.tokens / 1000) * 0.15);
+    body.size = host ? (session.status === 'running' ? 0.34 : 0.24) : Math.min(1.15, 0.42 + Math.log10(1 + session.tokens / 1000) * 0.15);
     const base = (host ? 0.9 : 0.42) / Math.sqrt(orbit / 5);
     body.speed = base * (session.status === 'running' ? 0.75 : 0.16);
     body.label.textContent = session.title;
@@ -495,6 +496,14 @@ export class Universe {
       }
     }
     this.#fly(() => center, distance, back);
+  }
+
+  focusProject(id) {
+    const system = this.#systems.get(id);
+    if (!system) return;
+    this.#selected = null;
+    this.reticle.visible = false;
+    this.#fly(() => system.star.getWorldPosition(new THREE.Vector3()), 13);
   }
 
   select(id) {

@@ -112,6 +112,10 @@ test('live events reach the page, and the subscription ends with it', async (t) 
   assert.deepEqual(calls, [['view', 'idle']]);
 });
 
+test('completed tool history does not keep a session running', async () => {
+  assert.equal(restingStatus({ parentID: null, outcome: 'succeeded', time: { idle: null, viewed: null } }).status, 'idle');
+});
+
 test('only real news is announced', () => {
   const s = (id, o) => ({ id, parentID: null, status: 'idle', live: false, finishedAt: null, outcome: 'succeeded', updatedAt: 5, ...o });
   const run = s('a', { status: 'running', live: true });

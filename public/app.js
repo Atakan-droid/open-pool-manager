@@ -1,5 +1,5 @@
 // Session text is untrusted output, so it only ever reaches the page through text nodes.
-import { groupProjects, projectId } from '/projects.js';
+import { folderName, groupProjects, projectId } from '/projects.js';
 import { buildAnswer, visibleFields } from '/forms.js';
 import { news } from '/notices.js';
 import { Universe } from '/universe.js';
@@ -77,6 +77,7 @@ let listSignature = '';
 let projectSignature = '';
 let detailSignature = '';
 const drafts = new Map();
+const sessionModels = new Map();
 const questions = new Map(); // form id -> its node, so polling never clears a half-written answer
 
 let universe = null;
@@ -221,7 +222,7 @@ function renderProjects() {
     const waiting = count(p, 'waiting');
     const on = filter.has(p.id);
     return el('div', { class: `project${on ? ' on' : filter.size ? ' off' : ''}`, title: p.cwd },
-      el('button', { type: 'button', class: 'pick', 'aria-pressed': String(on), 'data-project': p.id, onclick: () => toggleProject(p.id) },
+      el('button', { type: 'button', class: 'pick', 'aria-pressed': String(on), 'data-project': p.id, onclick: () => openProject(p) },
         sun(p.color),
         el('span', { class: 'name' }, p.label),
         waiting > 0 && el('span', { class: 'badge waiting', title: `${waiting} oturum sizi bekliyor` }, icon('hourglass'), String(waiting)),
@@ -255,7 +256,20 @@ async function restoreProject(project) {
   toast(`${project.label} geri geldi`);
 }
 
+async function openProject(project) {
+  selected = null;
+  $('detail').hidden = true;
+  $('detail').replaceChildren();
+  universe?.select(null);
+  filter.clear();
+  filter.add(project.id);
+  store.write('panel-filter', [...filter]);
+  render();
+  universe?.focusProject(project.id);
+}
+
 async function removeProject(project) {
+  if (!await ask('Proje kaldırılsın mı?', `“${project.label}” panelden gizlenecek. OpenCode oturumları silinmez.`, 'Projeyi kaldır')) return;
   try {
     await saveProjects(project.sessions.length
       ? { added, hidden: [...hidden, project.id] }
@@ -307,7 +321,7 @@ function renderList() {
   },
   el('span', { class: 'orb', title: STATUS[s.status] }, icon(statusIcon(s))),
   el('span', {},
-    el('span', { class: 'title' }, s.title),
+    el('span', { class: 'title' }, s.parentID && el('span', { class: 'satellite-tag' }, s.status === 'running' ? (/shell|bash|exec|terminal|process/i.test(s.action || s.activity) ? 'Arka plan · shell' : 'Arka plan · çalışan uydu') : 'Uydu'), ' ', s.title),
     el('span', { class: 'meta' }, [s.project, s.agent, s.model].filter(Boolean).join(', ')),
     s.live && s.activity && el('span', { class: 'doing' }, s.activity)),
   el('span', { class: 'time' }, timeOf(s))))] : []);
@@ -362,7 +376,8 @@ async function send(id, box) {
   const text = box.value.trim();
   if (!text || box.disabled) return;
   box.disabled = true;
-  const sent = await act('prompt', { id, text }, 'Komut gönderildi');
+  const modelChoice = sessionModels.get(id);
+  const sent = await act('prompt', { id, text, ...(modelChoice ? modelChoice : {}) }, 'Komut gönderildi');
   box.disabled = false;
   if (sent) {
     box.value = '';
@@ -370,6 +385,24 @@ async function send(id, box) {
     setTimeout(loadMessages, 500);
   }
   box.focus();
+}
+
+async function openSessionModel(session) {
+  $('model-session-name').textContent = session.title;
+  if (!models.length) {
+    try { models = await request('/api/models'); } catch (error) { return toast(error.message, true); }
+  }
+  const providers = [...new Set(models.map((m) => m.provider))].sort((a, b) => a.localeCompare(b));
+  $('model-provider').replaceChildren(...providers.map((provider) => el('option', { value: provider, selected: provider === session.provider }, provider)));
+  const fill = () => {
+    const provider = $('model-provider').value;
+    const options = models.filter((m) => m.provider === provider);
+    $('model-model').replaceChildren(...options.map((model) => el('option', { value: model.id, selected: model.id === session.model }, model.name || model.id)));
+  };
+  fill();
+  $('model-provider').onchange = fill;
+  $('model-dialog').showModal();
+  $('model-dialog').dataset.sessionId = session.id;
 }
 
 /* Ajanın soruları */
@@ -479,6 +512,8 @@ function renderDetail() {
       el('div', { class: 'top' },
         el('div', {}, el('h2', {}, s.title), el('span', { class: `status ${s.status}` }, icon(statusIcon(s)), STATUS[s.status])),
         el('button', { type: 'button', class: 'icon-only', title: 'Kapat', 'aria-label': 'Oturum panelini kapat', onclick: close }, icon('x'))),
+      el('div', { class: 'model-switcher', 'aria-label': 'Oturum modeli' },
+        el('button', { type: 'button', class: 'model-select-button', title: 'Modeli değiştir', onclick: () => openSessionModel(s) }, icon('sparkles'), el('span', {}, (() => { const choice = sessionModels.get(s.id); return choice ? `${choice.provider}/${choice.model}` : ([s.provider, s.model].filter(Boolean).join(' / ') || 'Model seç'); })()))),
       el('div', { class: 'facts' },
         fact('folder', s.cwd, 'Klasör'),
         fact('bot', s.agent, 'Ajan'),
@@ -608,10 +643,10 @@ function fillModels() {
   $('c-model').disabled = !$('c-provider').value;
 }
 
-$('new').addEventListener('click', async () => {
+async function openCreate(cwd) {
   $('c-error').hidden = true;
   const only = filter.size === 1 ? projects.find((p) => filter.has(p.id)) : null;
-  $('c-cwd').value = current()?.cwd || only?.cwd || $('c-cwd').value;
+  $('c-cwd').value = cwd || current()?.cwd || only?.cwd || $('c-cwd').value;
   $('folders').replaceChildren(...projects.map((p) => el('option', { value: p.cwd })));
   $('create').showModal();
   if (models.length) return;
@@ -620,7 +655,24 @@ $('new').addEventListener('click', async () => {
   try { models = await request('/api/models'); } catch (error) { toast(error.message, true); }
   const providers = [...new Set(models.map((m) => m.provider))].sort((a, b) => (b === 'openrouter') - (a === 'openrouter') || a.localeCompare(b));
   $('c-provider').append(...providers.map((p) => el('option', { value: p }, p)));
+}
+
+$('new').addEventListener('click', () => openCreate());
+$('model-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const id = $('model-dialog').dataset.sessionId;
+  const provider = $('model-provider').value;
+  const model = $('model-model').value;
+  if (!id || !provider || !model) return;
+  try {
+    sessionModels.set(id, { provider, model });
+    $('model-dialog').close();
+    toast(`Oturum modeli seçildi: ${provider}/${model}`);
+    detailSignature = '';
+    renderDetail();
+  } catch (error) { toast(error.message, true); }
 });
+
 $('c-provider').addEventListener('change', fillModels);
 $('create-form').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -643,6 +695,42 @@ $('fit').addEventListener('click', () => { if (selected) close(); else universe?
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && selected && !document.querySelector('dialog[open]')) close();
 });
+
+/* MCP bağlantıları */
+
+let mcpRows = [];
+function renderMcp() {
+  const connected = mcpRows.filter((m) => m.status === 'connected').length;
+  const failed = mcpRows.filter((m) => m.status === 'failed').length;
+  $('connections-count').textContent = `${connected}/${mcpRows.length} bağlı`;
+  $('connections').dataset.state = failed ? 'failed' : connected ? 'connected' : 'idle';
+  $('connections-popover').replaceChildren(...mcpRows.map((m) => el('div', { class: `mcp-row ${m.status}` },
+    el('span', { class: 'mcp-dot' }),
+    el('div', {}, el('b', {}, m.name), m.error && el('small', { title: m.error }, m.error)),
+    el('div', { class: 'mcp-actions' },
+      el('span', { class: 'mcp-state' }, m.status === 'connected' ? 'Bağlı' : m.status === 'failed' ? 'Hatalı' : m.status === 'disabled' ? 'Kapalı' : m.status),
+      m.status === 'failed' && el('button', { type: 'button', class: 'link', onclick: () => openMcpConfig() }, 'Config’i aç')))),
+    el('button', { type: 'button', class: 'link mcp-refresh', onclick: () => loadMcp() }, icon('refresh-cw'), 'Durumları yenile'));
+}
+async function loadMcp() {
+  try { mcpRows = await request('/api/mcp'); renderMcp(); }
+  catch (error) { $('connections-count').textContent = 'MCP okunamadı'; $('connections').dataset.state = 'failed'; }
+}
+async function openMcpConfig() {
+  try {
+    const result = await request('/api/open-config', { scope: 'opencode' });
+    toast(`Config açıldı: ${result.path}`);
+  } catch (error) { toast(error.message, true); }
+}
+$('connections').addEventListener('click', (event) => {
+  event.stopPropagation();
+  const popover = $('connections-popover');
+  popover.hidden = !popover.hidden;
+  if (!popover.hidden) loadMcp();
+});
+for (const element of [document, ...document.querySelectorAll('.nav')]) {
+  element.addEventListener('click', () => { $('connections-popover').hidden = true; });
+}
 
 /* Bildirimler */
 
@@ -703,6 +791,7 @@ function renderLimits(list) {
   $('limits').hidden = !list.length;
   const tightest = list.flatMap((p) => p.meters.map((m) => ({ ...m, name: p.name }))).sort((a, b) => a.left - b.left)[0];
   $('limits-short').textContent = tightest ? `En az: ${tightest.name} ${amount(tightest)}` : '';
+  $('limits-header').textContent = tightest ? `${tightest.name} ${amount(tightest)}` : 'Haklar';
   const silent = list.filter((p) => p.unsupported).map((p) => p.name);
   $('limits-list').replaceChildren(...list.filter((p) => !p.unsupported).map((p) => el('div', { class: 'provider' },
     el('b', {}, p.name),
@@ -734,6 +823,12 @@ async function loadLimits(force = false) {
 }
 $('limits').open = store.read('panel-limits', innerWidth > 760);
 $('limits').addEventListener('toggle', () => store.write('panel-limits', $('limits').open));
+$('limits-shortcut').addEventListener('click', (event) => {
+  event.stopPropagation();
+  $('connections-popover').hidden = true;
+  $('limits').open = !$('limits').open;
+  $('limits').scrollIntoView({ block: 'nearest' });
+});
 
 /* Yenileme */
 
@@ -850,4 +945,4 @@ async function loop() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { update(); loadLimits(); } });
 loop();
 listen();
-if (token) loadLimits();
+if (token) { loadLimits(); loadMcp(); }

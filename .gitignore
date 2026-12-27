@@ -1,2 +1,11 @@
 node_modules/
 *.log
+crash.log
+.env
+.env.*
+!.env.example
+.agent-panel/
+playwright-report/
+test-results/
+coverage/
+.DS_Store

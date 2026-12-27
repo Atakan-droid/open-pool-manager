@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { PanelError, cached, which } from './util.mjs';
 
@@ -121,7 +122,16 @@ export function createApp({ source, token, port, settings, limits = async () => 
       try {
         const session = await source.read(id);
         fresh.set(id, { at: Date.now(), session });
-        if (session) sessions.set(id, session); else sessions.delete(id);
+        if (session) {
+          sessions.set(id, session);
+          if (session.parentID) {
+            const parent = await source.read(session.parentID);
+            if (parent) {
+              fresh.set(parent.id, { at: Date.now(), session: parent });
+              sessions.set(parent.id, parent);
+            }
+          }
+        } else sessions.delete(id);
         broadcast({ id, session });
       } catch { /* the regular full read will catch up */ }
       pause = Math.max(150, (Date.now() - started) * 2); // a slow session is read less often
@@ -130,7 +140,7 @@ export function createApp({ source, token, port, settings, limits = async () => 
   };
   const onEvent = ({ type, data }) => {
     const id = data?.sessionID;
-    if (!id || !/^(session|form|permission)\./.test(type)) return;
+    if (!id || !/^(session|form|permission|task|agent)\./.test(type)) return;
     if (type === 'session.text.delta') {
       const key = `${data.assistantMessageID}:${data.ordinal}`;
       const now = writing.get(id)?.key === key ? writing.get(id) : { key, text: '' };
@@ -177,7 +187,12 @@ export function createApp({ source, token, port, settings, limits = async () => 
   };
 
   const actions = {
-    prompt: async ({ id, text }) => void await source.prompt(await find(id), needText(text)),
+    prompt: async ({ id, text, provider, model }) => {
+      for (const value of [provider, model]) {
+        if (value && (typeof value !== 'string' || !/^[\w.:/@-]+$/.test(value))) throw new PanelError('Geçersiz model adı');
+      }
+      void await source.prompt(await find(id), needText(text), provider && model ? { provider, id: model } : null);
+    },
     async stop({ id }) {
       const session = await find(id);
       if (!session.live) throw new PanelError('Oturum zaten durmuştu', 409);
@@ -251,6 +266,18 @@ export function createApp({ source, token, port, settings, limits = async () => 
       if (req.method === 'GET' && url.pathname === '/api/state') return reply(200, { ...await state(), projects: await loadProjects() });
       if (req.method === 'GET' && url.pathname === '/api/models') {
         return reply(200, await source.models());
+      }
+      if (req.method === 'GET' && url.pathname === '/api/mcp') {
+        return reply(200, typeof source.mcp === 'function' ? await source.mcp() : []);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/open-config') {
+        const body = await readBody(req);
+        if (body.scope !== 'opencode') throw new PanelError('Geçersiz config kapsamı');
+        const config = join(process.env.USERPROFILE || homedir(), '.config', 'opencode', 'opencode.json');
+        const code = which('code');
+        const program = code || which('notepad.exe') || 'notepad.exe';
+        spawn(program, code ? [config] : [config], { detached: true, stdio: 'ignore' }).unref();
+        return reply(200, { ok: true, path: config });
       }
       if (req.method === 'GET' && url.pathname === '/api/messages') {
         const session = await find(url.searchParams.get('id'));

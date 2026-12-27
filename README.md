@@ -1,43 +1,154 @@
-# Agent Panel
+# Open Pool Manager
 
-OpenCode oturumlarını üç boyutlu bir evren olarak gösterir. Her proje bir yıldız, her oturum bir gezegen, her alt ajan bir uydudur. Oturumları izler, durdurur ve komut gönderir. OpenCode'a bağlı bütün sağlayıcılarla çalışır.
+Open Pool Manager, OpenCode oturumlarını yerel bir masaüstü kontrol paneli olarak sunan, gerçek zamanlı bir oturum yöneticisidir. Projeleri yıldız, oturumları gezegen ve alt ajanları uydu olarak üç boyutlu bir evren görünümünde gösterir.
 
-## Çalıştırma
+## Öne çıkan özellikler
+
+- Proje, oturum ve alt ajan canlı görünümü
+- Çalışan, bekleyen, tamamlanan ve hata veren oturum durumları
+- Oturum içinden komut gönderme ve oturumu durdurma
+- Oturum model/provider değiştirici
+- MCP sunucu bağlantı ve hata durumları
+- Claude, Codex, Copilot ve OpenRouter kalan hak göstergeleri
+- Windows masaüstü bildirimleri
+- Oturum izinleri ve OpenCode sorularını panel içinden yanıtlama
+- Proje ekleme, gizleme ve geri getirme
+- Terminalde oturumu açma
+- Oturum arama ve proje odaklı filtreleme
+- Three.js ve çizilemeyen tarayıcılarda liste tabanlı kontrol paneli
+
+## Gereksinimler
+
+- Windows 10/11
+- Node.js 22 veya üzeri
+- OpenCode CLI ve çalışır durumda bir OpenCode service
+- Modern bir WebGL destekli tarayıcı
+- MCP ve sağlayıcı bilgilerinin gösterilmesi için ilgili OpenCode entegrasyonları
+
+## Kurulum
 
 ```powershell
+git clone https://github.com/Atakan-droid/open-pool-manager.git
+cd open-pool-manager
 npm install
 npm start
 ```
 
-`npm start` paneli http://127.0.0.1:4517 adresinde açar ve tarayıcıyı anahtarla birlikte başlatır. Portu değiştirmek için `PANEL_PORT` kullanın. Node 22 veya üstü ile `opencode` komutu gerekir.
+Panel varsayılan olarak şu adreste açılır:
+
+```text
+http://127.0.0.1:4517
+```
+
+Panel anahtarı kurulurken `~/.agent-panel/token` altında oluşturulur. Tarayıcı yalnız yerel anahtar ve localhost üzerinden bağlanır.
+
+Farklı port kullanmak için:
+
+```powershell
+$env:PANEL_PORT="4518"
+npm start
+```
 
 ## Kullanım
 
-- **Proje filtresi:** Soldaki projeye ya da evrendeki yıldıza tıklayın. Birden fazla proje seçilebilir, seçim hatırlanır.
-- **Proje ekleme:** Projeler başlığındaki klasör düğmesiyle eklenir. Alt klasörlerdeki oturumlar da o projede toplanır. 
-- **Proje kaldırma:** Projenin yanındaki çarpı onu panelden gizler, oturumlarını silmez. Listenin altındaki "Kaldırılan projeler" bölümünden geri gelir. Tercihler `~/.agent-panel/projects.json` dosyasındadır.
-- **Oturum:** Gezegene ya da listedeki satıra tıklayın. Konuşma, komut kutusu, durdurma ve terminalde açma sağda görünür.
-- **Sorular ve izinler:** Ajan soru sorarsa oturum turuncuya döner. Oturumu açınca seçenekler sağda çıkar, oradan yanıtlanır.
-- **Bölümler:** Liste "Sizi bekliyor", "Çalışıyor", "Yeni bitti" ve "Önceki oturumlar" diye ayrılır. Biten iş, siz açana kadar "Yeni bitti"de kalır (en çok 24 saat).
-- **Bildirimler:** Üstteki zil açar. İş bitince, hata verince ya da soru sorunca Windows bildirimi gelir. Panel sekmesi açık kalmalıdır, arka planda olabilir. Kaldırılan projeler ve durdurduğunuz işler için bildirim gelmez.
-- **Kalan hak:** Claude, OpenAI (Codex), GitHub Copilot ve OpenRouter için sol altta görünür. Claude 10, Codex ve Copilot 3 dakikada, OpenRouter dakikada bir sorulur; model kullanılmaz. Copilot bilgisi resmî belgesi olmayan bir GitHub adresinden gelir. Google ve NVIDIA bu bilgiyi vermez.
-- **Renkler:** Yeşil çalışıyor, turuncu sizi bekliyor, mavi yeni bitti, kırmızı hata verdi. Gezegenin boyu kullandığı token ile artar.
-- **Kamera:** Sürükleyince döner, tekerlek yakınlaştırır, Esc genel görünüme döner.
+### Oturum izleme
 
-Son 200 oturum gösterilir. Bir yıldızın çevresinde en çok 48 gezegen çizilir, listede hepsi vardır.
+- Gezegen veya sol listedeki oturum satırına tıklayın.
+- Oturum konuşmasını izleyin, komut gönderin veya oturumu durdurun.
+- Alt ajanlar ana oturumun uydu görevi gibi görünür.
+- Çalışan shell ve arka plan görevleri canlı oturum durumuna göre işaretlenir.
+
+### Proje odaklama
+
+- Soldaki proje satırına tıklayın.
+- Yıldızla eşleşen proje görünümüne odaklanır.
+- Oturum listesi seçili projeyi filtreler.
+- Üstteki “Filtreyi temizle” ile tüm projeler tekrar gösterilir.
+
+### Model değiştirme
+
+1. Oturum detayındaki model düğmesine tıklayın.
+2. Sağlayıcı ve model seçin.
+3. Yeni komut gönderildiğinde seçili model prompt override olarak kullanılır.
+
+Terminal içinde `/model` ile seçilen model, oturum model alanını OpenCode’da güncel tutar.
+
+### MCP ve kalan haklar
+
+- Evren HUD’ındaki MCP chip’i bağlı/hatalı MCP sunucularını gösterir.
+- Hatalı MCP satırından `Config’i aç` ile OpenCode config dosyası açılır.
+- Kalan hak chip’i sağlayıcıların en düşük kalan limitini ve alt popover’da ayrıntıları gösterir.
+
+### Bildirimler
+
+Oturum çalışmayı bitirdiğinde, hata verdiğinde veya kullanıcı onayı/soru beklediğinde tarayıcı bildirimi üretir. Bildirimleri brandan anahtarı açmak için paneldeki zil düğmesini kullanın.
+
+## Mimari
+
+```text
+public/
+  index.html      Panel iskeleti ve dialoglar
+  app.js          Oturum/proje UI akışı
+  universe.js     Three.js 3D evren
+  projects.js     Proje gruplama mantığı
+  style.css       Ana arayüz teması
+
+server/
+  app.mjs         HTTP/API server ve güvenlik kontrolleri
+  opencode.mjs    OpenCode API bağlayıcısı
+  limits.mjs      Sağlayıcı kalan hak sorguları
+  util.mjs        Ortak yardımcılar
+
+test/
+  panel.test.mjs  Node testleri
+
+tool/
+  build-icons.mjs Statik ikon üretimi
+```
 
 ## Güvenlik
 
-Panel bu bilgisayarda komut çalıştırabilen ajanları yönetir. Bu yüzden yalnızca 127.0.0.1 üzerinde dinler, veri ve komut isteklerinde `~/.agent-panel/token` anahtarını ister ve yabancı adresleri reddeder. Anahtarı paylaşmayın, portu ağa açmayın.
+- Sunucu yalnız `127.0.0.1` üzerinde dinler.
+- Tüm API istekleri panel anahtarını doğrular.
+- DNS rebinding’e karşı Host başlığı kontrol edilir.
+- POST gövdeleri JSON ve boyut sınırı ile doğrulanır.
+- Oturum metni yalnız güvenli DOM text nodes/Markdown alt kümesiyle gösterilir.
+- API, OpenCode service password/credential bilgilerini tarayıcıya vermez.
+- Portu ağına açmayın; panel tokenını paylaşmayın.
 
-## Yapı
+## Testler
 
-- `server/opencode.mjs`: OpenCode bağlantısı ve canlı olaylar
-- `server/limits.mjs`: sağlayıcılardaki kalan hak
-- `server/app.mjs`: HTTP sunucusu ve denetimler
-- `public/universe.js`: Three.js sahnesi
-- `public/projects.js`: projelere ayırma
-- `public/notices.js`: neyin bildirileceği
-- `public/app.js`: liste, filtre ve oturum paneli
+```powershell
+npm test
+```
 
-Derleme adımı yoktur. Testler: `npm test`. İkon eklemek için `tool/build-icons.mjs` listesini değiştirip `npm run icons` çalıştırın. Çökme kaydı: `~/.agent-panel/crash.log`.
+Tüm testler Node.js test runner ile çalışır ve OpenCode message, project grouping, live events, security host/token, allowance parsing ve answer validation akışlarını kontrol eder.
+
+## Geliştirme
+
+```powershell
+npm install
+npm run serve
+```
+
+Paneli tarayıcıda açmak için:
+
+```powershell
+npm start
+```
+
+Yeni ikon eklemek için `tool/build-icons.mjs` içindeki listeyi düzenleyin:
+
+```powershell
+npm run icons
+```
+
+## Lisans
+
+MIT License. Ayrıntılar `LICENSE` dosyasındadır.
+
+## Notlar
+
+- Copilot kalan hak bilgisi resmî GitHub API sözleşmesi yerine GitHub’ın kullanıcı oturumu uç noktalarından okunabilir.
+- Google/NVIDIA sağlayıcıları için kalan hak uç noktaları sunmayabilir.
+- OpenCode’ın proje oturumu, MCP ve model API’leri sürüme göre değişebilir.

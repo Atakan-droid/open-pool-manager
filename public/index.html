@@ -19,6 +19,7 @@
       <button id="notify" class="icon-only" type="button" aria-pressed="false"></button>
       <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
     </header>
+    <div id="connections-popover" class="connections-popover" hidden></div>
     <div class="scroll">
       <section aria-labelledby="projects-title">
         <div class="heading">
@@ -49,6 +50,8 @@
   <main id="detail" class="detail" aria-label="Seçili oturum" hidden></main>
 
   <div class="hud">
+    <button id="limits-shortcut" class="hud-chip" type="button" title="Sağlayıcı kalan hakları"><svg class="icon"><use href="/icons.svg#gauge"/></svg><span id="limits-header">Haklar</span></button>
+    <button id="connections" class="hud-chip connection-status" type="button" title="Bağlı MCP sunucuları"><span class="connection-dot"></span><span id="connections-count">Araçlar</span></button>
     <span><i class="key running"></i>Çalışıyor</span>
     <span><i class="key waiting"></i>Sizi bekliyor</span>
     <span><i class="key done"></i>Yeni bitti</span>
@@ -80,6 +83,25 @@
       <div class="row end">
         <button type="button" data-close>Vazgeç</button>
         <button class="primary">Projeyi ekle</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="model-dialog">
+    <form id="model-form">
+      <h2>Oturum modeli</h2>
+      <p id="model-session-name" class="hint"></p>
+      <div class="pair">
+        <label>Sağlayıcı
+          <select id="model-provider"></select>
+        </label>
+        <label>Model
+          <select id="model-model"></select>
+        </label>
+      </div>
+      <div class="row end">
+        <button type="button" data-close>Vazgeç</button>
+        <button class="primary">Modeli seç</button>
       </div>
     </form>
   </dialog>
