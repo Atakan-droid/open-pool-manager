@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.2 — 2026-12-27
+
+### Fixed
+
+- Sol ve sağ panel boyutları artık sürgü ve sürükleme tutamağıyla gerçek zamanlı değişir
+- Inline panel genişliği ve CSS vars birlikte uygulandı
+- Boyut değişiklikleri Universe inset alanına anında yansır
+
 ## 0.10.1 — 2026-12-27
 
 ### Changed

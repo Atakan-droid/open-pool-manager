@@ -65,6 +65,7 @@ let projectEdits = 0;
 
 let sessions = [];
 let previous = null;
+
 let writing = null; // the text the selected session is writing right now
 let projects = [];
 let removed = [];
@@ -89,6 +90,80 @@ const sessionModels = new Map();
 const questions = new Map(); // form id -> its node, so polling never clears a half-written answer
 
 let universe = null;
+const panelSizes = {
+  nav: Number(store.read('panel-nav-width', 344)),
+  detail: Number(store.read('panel-detail-width', 540)),
+};
+
+function applyPanelSizes() {
+  panelSizes.nav = Math.max(280, Math.min(520, panelSizes.nav));
+  panelSizes.detail = Math.max(420, Math.min(760, panelSizes.detail));
+  document.documentElement.style.setProperty('--nav-width', `${panelSizes.nav}px`);
+  document.documentElement.style.setProperty('--detail-width', `${panelSizes.detail}px`);
+  if (innerWidth > 760) {
+    $('nav').style.width = `${panelSizes.nav}px`;
+    $('detail').style.width = `${panelSizes.detail}px`;
+  } else {
+    $('nav').style.removeProperty('width');
+    $('detail').style.removeProperty('width');
+  }
+  $('nav-width-value').textContent = `${panelSizes.nav} px`;
+  $('detail-width-value').textContent = `${panelSizes.detail} px`;
+  $('nav-width').value = panelSizes.nav;
+  $('detail-width').value = panelSizes.detail;
+  requestAnimationFrame(() => {
+    insets();
+    addEventListener('resize', insets, { once: true });
+  });
+}
+
+$('panel-size-open').addEventListener('click', () => {
+  applyPanelSizes();
+  $('panel-size-dialog').showModal();
+});
+$('nav-width').addEventListener('input', () => {
+  panelSizes.nav = Number($('nav-width').value);
+  store.write('panel-nav-width', panelSizes.nav);
+  applyPanelSizes();
+});
+$('detail-width').addEventListener('input', () => {
+  panelSizes.detail = Number($('detail-width').value);
+  store.write('panel-detail-width', panelSizes.detail);
+  applyPanelSizes();
+});
+applyPanelSizes();
+
+function bindPanelResizer(id, which) {
+  const handle = $(id);
+  const move = (event) => {
+    if (which === 'nav') panelSizes.nav = Math.max(280, Math.min(520, event.clientX - 12));
+    else panelSizes.detail = Math.max(420, Math.min(760, innerWidth - event.clientX - 12));
+    store.write(which === 'nav' ? 'panel-nav-width' : 'panel-detail-width', which === 'nav' ? panelSizes.nav : panelSizes.detail);
+    applyPanelSizes();
+  };
+  handle.addEventListener('pointerdown', (event) => {
+    if (innerWidth <= 760) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    document.body.classList.add('resizing');
+    handle.addEventListener('pointermove', move);
+  });
+  handle.addEventListener('pointerup', () => {
+    handle.removeEventListener('pointermove', move);
+    document.body.classList.remove('resizing');
+  });
+  handle.addEventListener('pointercancel', () => document.body.classList.remove('resizing'));
+}
+bindPanelResizer('nav-resizer', 'nav');
+bindPanelResizer('detail-resizer', 'detail');
+
+$('panel-size-reset').addEventListener('click', () => {
+  panelSizes.nav = 344;
+  panelSizes.detail = 540;
+  store.write('panel-nav-width', panelSizes.nav);
+  store.write('panel-detail-width', panelSizes.detail);
+  applyPanelSizes();
+});
 try {
   universe = new Universe($('space'), $('labels'), { onSession: select, onProject: toggleProject });
 } catch (error) {
@@ -401,6 +476,7 @@ function close() {
   const id = selected;
   selected = null;
   $('detail').hidden = true;
+  $('detail-resizer').hidden = true;
   $('detail').replaceChildren();
   insets();
   universe?.select(null);
@@ -600,6 +676,7 @@ function renderDetail() {
     log,
     el('div', { class: 'compose' }, area, el('button', { type: 'button', class: 'primary', onclick: () => send(s.id, area) }, icon('send'), 'Gönder')));
   $('detail').hidden = false;
+  $('detail-resizer').hidden = false;
   log.scrollTop = scroll;
   if (typing) area.focus();
   else if (focused?.isConnected) focused.focus();

@@ -18,6 +18,7 @@
       <h1>Agent Panel</h1>
       <button id="notify" class="icon-only" type="button" aria-pressed="false"></button>
       <button id="notify-settings-open" class="icon-only" type="button" title="Bildirim ayarları" aria-label="Bildirim ayarları"><svg class="icon"><use href="/icons.svg#clock"/></svg></button>
+      <button id="panel-size-open" class="icon-only" type="button" title="Panel boyutları" aria-label="Panel boyutları"><svg class="icon"><use href="/icons.svg#maximize"/></svg></button>
       <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
     </header>
     <div id="connections-popover" class="connections-popover" hidden></div>
@@ -77,6 +78,8 @@
   </aside>
 
   <main id="detail" class="detail" aria-label="Seçili oturum" hidden></main>
+  <div id="nav-resizer" class="panel-resizer nav-resizer" role="separator" aria-label="Sol panel genişliği" title="Sol panel genişliğini değiştir"></div>
+  <div id="detail-resizer" class="panel-resizer detail-resizer" role="separator" aria-label="Sağ panel genişliği" title="Sağ panel genişliğini değiştir"></div>
 
   <div class="hud">
     <button id="limits-shortcut" class="hud-chip" type="button" title="Sağlayıcı kalan hakları"><svg class="icon"><use href="/icons.svg#gauge"/></svg><span id="limits-header">Haklar</span></button>
@@ -89,6 +92,24 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="panel-size-dialog">
+    <form id="panel-size-form">
+      <h2>Panel boyutları</h2>
+      <label>Sol panel
+        <input id="nav-width" type="range" min="280" max="520" step="10">
+      </label>
+      <div class="row"><span class="hint">Genişlik</span><b id="nav-width-value">344 px</b></div>
+      <label>Sağ panel
+        <input id="detail-width" type="range" min="420" max="760" step="10">
+      </label>
+      <div class="row"><span class="hint">Genişlik</span><b id="detail-width-value">540 px</b></div>
+      <div class="row end">
+        <button type="button" id="panel-size-reset">Varsayılana dön</button>
+        <button type="button" data-close>Kapat</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="palette">
     <form id="palette-form">
