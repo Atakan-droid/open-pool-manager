@@ -41,7 +41,7 @@ Open Pool Manager'ı oturum izleme panelinden, çalışan işleri, maliyetleri, 
 - MCP config'e tek tıkla açma
 - Sağlık son durumunu local cache'e alma
 
-### 6. Bildirim kontrolü
+### 6. Bildirim kontrolü — uygulanıyor
 
 - Proje bazlı sessize alma
 - Quiet hours

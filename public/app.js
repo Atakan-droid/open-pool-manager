@@ -78,6 +78,10 @@ let projectSignature = '';
 let detailSignature = '';
 const drafts = new Map();
 const pinned = new Set(store.read('panel-pinned-sessions', []));
+const readAlerts = new Set(store.read('panel-read-alerts', []));
+const notificationSettings = store.read('panel-notification-settings', { errors: true, waiting: true, done: true, quietStart: '22:00', quietEnd: '08:00' });
+const snapshots = store.read('panel-project-snapshots', []);
+const sessionMeta = store.read('panel-session-meta', {});
 const limitHealth = store.read('panel-limit-health', {});
 const fallbackModels = store.read('panel-fallback-models', {});
 const templates = store.read('panel-session-templates', []);
@@ -260,6 +264,23 @@ async function restoreProject(project) {
   toast(`${project.label} geri geldi`);
 }
 
+let selectedProjectId = null;
+
+function renderProjectPlan(project) {
+  selectedProjectId = project?.id || null;
+  $('project-plan').hidden = !project;
+  if (!project) return;
+  const rows = [...project.sessions].sort((a, b) => {
+    const rank = (s) => s.status === 'waiting' ? 0 : s.status === 'running' ? 1 : s.status === 'failed' ? 2 : 3;
+    return rank(a) - rank(b) || b.updatedAt - a.updatedAt;
+  });
+  $('project-plan-list').replaceChildren(...rows.map((session) => el('button', {
+    type: 'button', class: `project-task ${session.status}`, onclick: () => select(session.id),
+  },
+    el('span', { class: 'task-status' }, icon(statusIcon(session))),
+    el('span', {}, el('b', {}, session.title), el('small', {}, session.activity || STATUS[session.status])))));
+}
+
 async function openProject(project) {
   selected = null;
   $('detail').hidden = true;
@@ -269,6 +290,7 @@ async function openProject(project) {
   filter.add(project.id);
   store.write('panel-filter', [...filter]);
   render();
+  renderProjectPlan(project);
   universe?.focusProject(project.id);
 }
 
@@ -337,7 +359,7 @@ function renderList() {
   },
   el('span', { class: 'orb', title: STATUS[s.status] }, icon(statusIcon(s))),
   el('span', {},
-    el('span', { class: 'title' }, pinned.has(s.id) && el('span', { class: 'pinned-tag' }, 'Sabit'), s.parentID && el('span', { class: 'satellite-tag' }, s.status === 'running' ? (/shell|bash|exec|terminal|process/i.test(s.action || s.activity) ? 'Arka plan · shell' : 'Arka plan · çalışan uydu') : 'Uydu'), ' ', s.title),
+    el('span', { class: 'title' }, pinned.has(s.id) && el('span', { class: 'pinned-tag' }, 'Sabit'), s.parentID && el('span', { class: 'satellite-tag' }, s.status === 'running' ? (/shell|bash|exec|terminal|process/i.test(s.action || s.activity) ? 'Arka plan · shell' : 'Arka plan · çalışan uydu') : 'Uydu'), ' ', sessionMeta[s.id]?.title || s.title, (sessionMeta[s.id]?.tags || []).length > 0 && el('span', { class: 'pinned-tag' }, sessionMeta[s.id].tags.join(' · '))),
     el('span', { class: 'meta' }, [s.project, s.agent, s.model].filter(Boolean).join(', ')),
     s.live && s.activity && el('span', { class: 'doing' }, s.activity)),
   el('span', { class: 'time' }, timeOf(s))))] : []);
@@ -357,6 +379,10 @@ const current = () => sessions.find((s) => s.id === selected);
 async function select(id) {
   if (selected === id) return;
   selected = id;
+  readAlerts.add(id);
+  store.write('panel-read-alerts', [...readAlerts]);
+  const selectedSession = sessions.find((session) => session.id === id);
+  if (selectedSession) selectedSession.alert = false;
   writing = null;
   markViewed(sessions.filter((s) => s.id === id));
   messages = [];
@@ -410,6 +436,15 @@ async function send(id, box) {
     setTimeout(loadMessages, 500);
   }
   box.focus();
+}
+
+function openWorkspace(session) {
+  $('workspace-dialog').dataset.sessionId = session.id;
+  const meta = sessionMeta[session.id] || {};
+  $('workspace-title').value = meta.title || session.title;
+  $('workspace-tags').value = (meta.tags || []).join(', ');
+  $('workspace-note').value = meta.note || '';
+  $('workspace-dialog').showModal();
 }
 
 async function openSessionModel(session, fallback = false) {
@@ -536,10 +571,11 @@ function renderDetail() {
   $('detail').replaceChildren(
     el('div', { class: 'head' },
       el('div', { class: 'top' },
-        el('div', {}, el('h2', {}, s.title), el('span', { class: `status ${s.status}` }, icon(statusIcon(s)), STATUS[s.status])),
+        el('div', {}, el('h2', {}, sessionMeta[s.id]?.title || s.title), el('span', { class: `status ${s.status}` }, icon(statusIcon(s)), STATUS[s.status])),
         el('div', { class: 'row' },
           el('button', { type: 'button', class: 'icon-only', title: pinned.has(s.id) ? 'Sabit oturumu kaldır' : 'Oturumu sabitle', 'aria-pressed': String(pinned.has(s.id)), onclick: () => togglePin(s.id) }, icon('sparkles')),
           el('button', { type: 'button', class: 'icon-only', title: 'Oturumu dışa aktar', onclick: () => openExport(s) }, icon('file-text')),
+          el('button', { type: 'button', class: 'icon-only', title: 'Oturum workspace', onclick: () => openWorkspace(s) }, icon('bot')),
           el('button', { type: 'button', class: 'icon-only', title: 'Kapat', 'aria-label': 'Oturum panelini kapat', onclick: close }, icon('x')))),
       el('div', { class: 'model-switcher', 'aria-label': 'Oturum modeli' },
         el('button', { type: 'button', class: 'model-select-button', title: 'Modeli değiştir', onclick: () => openSessionModel(s) }, icon('sparkles'), el('span', {}, (() => { const choice = sessionModels.get(s.id); return choice ? `${choice.provider}/${choice.model}` : ([s.provider, s.model].filter(Boolean).join(' / ') || 'Model seç'); })()))),
@@ -778,6 +814,23 @@ $('c-template').addEventListener('change', () => {
 });
 
 $('new').addEventListener('click', () => openCreate());
+$('workspace-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const id = $('workspace-dialog').dataset.sessionId;
+  if (!id) return;
+  sessionMeta[id] = {
+    title: $('workspace-title').value.trim() || sessions.find((s) => s.id === id)?.title || 'Adsız oturum',
+    tags: $('workspace-tags').value.split(',').map((tag) => tag.trim()).filter(Boolean),
+    note: $('workspace-note').value,
+  };
+  store.write('panel-session-meta', sessionMeta);
+  $('workspace-dialog').close();
+  detailSignature = '';
+  renderDetail();
+  renderList();
+  toast('Oturum workspace bilgisi kaydedildi');
+});
+
 $('model-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const id = $('model-dialog').dataset.sessionId;
@@ -832,7 +885,7 @@ $('create-form').addEventListener('submit', (event) => {
 });
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
 
-$('all').addEventListener('click', () => { filter.clear(); store.write('panel-filter', []); render(); });
+$('all').addEventListener('click', () => { filter.clear(); store.write('panel-filter', []); selectedProjectId = null; $('project-plan').hidden = true; render(); });
 $('search').addEventListener('input', renderList);
 $('filter-status').addEventListener('change', renderList);
 $('filter-provider').addEventListener('change', renderList);
@@ -925,16 +978,74 @@ $('notify').addEventListener('click', async () => {
 });
 renderNotify();
 
+function inQuietHours() {
+  const now = new Date();
+  const value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const start = notificationSettings.quietStart;
+  const end = notificationSettings.quietEnd;
+  if (!start || !end) return false;
+  return start <= end ? value >= start && value < end : value >= start || value < end;
+}
+$('notify-settings-open').addEventListener('click', () => {
+  $('notify-errors').checked = notificationSettings.errors !== false;
+  $('notify-waiting').checked = notificationSettings.waiting !== false;
+  $('notify-done').checked = notificationSettings.done !== false;
+  $('notify-quiet-start').value = notificationSettings.quietStart || '22:00';
+  $('notify-quiet-end').value = notificationSettings.quietEnd || '08:00';
+  $('notify-settings').showModal();
+});
+$('notify-settings-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  notificationSettings.errors = $('notify-errors').checked;
+  notificationSettings.waiting = $('notify-waiting').checked;
+  notificationSettings.done = $('notify-done').checked;
+  notificationSettings.quietStart = $('notify-quiet-start').value;
+  notificationSettings.quietEnd = $('notify-quiet-end').value;
+  store.write('panel-notification-settings', notificationSettings);
+  $('notify-settings').close();
+  toast('Bildirim ayarları kaydedildi');
+});
+
+$('snapshot-export').addEventListener('click', () => {
+  const project = projects.find((p) => p.id === selectedProjectId);
+  if (!project) return toast('Önce bir proje seçin', true);
+  const rows = snapshots.filter((snapshot) => snapshot.projectId === project.id);
+  const content = `# ${project.label} Snapshot\n\n` + (rows.length ? rows.map((snapshot) => `## ${snapshot.title}\n\n- Durum: ${snapshot.status}\n- Model: ${snapshot.provider ? `${snapshot.provider}/${snapshot.model}` : 'Bilinmiyor'}\n- Token: ${snapshot.tokens}\n- Maliyet: $${snapshot.cost.toFixed(snapshot.cost < 1 ? 3 : 2)}\n- Son activity: ${snapshot.activity || '-'}\n- Tarih: ${new Date(snapshot.at).toLocaleString('tr')}`).join('\n\n') : '_Henüz snapshot yok._');
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = el('a', { href: url, download: `${project.label.replace(/[^\w.-]+/g, '-')}-snapshot.md` });
+  link.click();
+  URL.revokeObjectURL(url);
+});
+
+function captureSnapshot(session) {
+  const project = projectOf(session.id);
+  if (!project || (session.status !== 'done' && session.status !== 'failed')) return;
+  const snapshot = {
+    at: Date.now(), projectId: project.id, project: project.label, sessionId: session.id,
+    title: session.title, status: session.status, outcome: session.outcome || null,
+    provider: session.provider || null, model: session.model || null, tokens: session.tokens || 0,
+    cost: session.cost || 0, activity: session.activity || '',
+  };
+  snapshots.unshift(snapshot);
+  if (snapshots.length > 200) snapshots.length = 200;
+  store.write('panel-project-snapshots', snapshots);
+}
+
 const HEADLINE = { done: 'Bitti', failed: 'Hata verdi', waiting: 'Sizi bekliyor' };
 function announce(items) {
   for (const { kind, session: s } of items) {
     const project = projectOf(s.id);
     if (!project) continue; // removed from the panel
+    if (kind === 'done' || kind === 'failed') captureSnapshot(s);
     const watching = !document.hidden && document.hasFocus() && selected === s.id;
     if (watching) { markViewed([s]); continue; }
     const headline = `${HEADLINE[kind]}: ${s.title}`;
     toast(headline, kind === 'failed');
-    if (!notifying()) continue;
+    if (!notifying() || inQuietHours()) continue;
+    if ((kind === 'failed' && notificationSettings.errors === false)
+      || (kind === 'waiting' && notificationSettings.waiting === false)
+      || (kind === 'done' && notificationSettings.done === false)) continue;
     const took = kind === 'waiting' || !s.busySince ? '' : `, ${span(s.finishedAt - s.busySince).replace('şimdi', '1 dakikadan kısa')} sürdü`;
     const note = new Notification(headline, { body: kind === 'waiting' ? s.activity : `${project.label}${took}`, tag: s.id, renotify: true });
     note.onclick = () => { window.focus(); note.close(); select(s.id); };
@@ -1039,6 +1150,10 @@ function render() {
   const open = new Set(sessions.flatMap((s) => s.forms.map((f) => f.id)));
   for (const id of questions.keys()) if (!open.has(id)) questions.delete(id);
   projects = all.filter((p) => !hidden.includes(p.id));
+  for (const project of projects) for (const session of project.sessions) {
+    if (!readAlerts.has(session.id) && (session.status === 'waiting' || session.status === 'failed' || session.unseen)) session.alert = true;
+    else session.alert = false;
+  }
   removed = all.filter((p) => hidden.includes(p.id));
   if (loaded) {
     // A project whose last session was deleted must not keep hiding everything else.

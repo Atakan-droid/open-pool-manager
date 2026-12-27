@@ -17,6 +17,7 @@
       <svg class="icon big"><use href="/icons.svg#orbit"/></svg>
       <h1>Agent Panel</h1>
       <button id="notify" class="icon-only" type="button" aria-pressed="false"></button>
+      <button id="notify-settings-open" class="icon-only" type="button" title="Bildirim ayarları" aria-label="Bildirim ayarları"><svg class="icon"><use href="/icons.svg#clock"/></svg></button>
       <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
     </header>
     <div id="connections-popover" class="connections-popover" hidden></div>
@@ -38,6 +39,10 @@
           <summary></summary>
           <div class="projects"></div>
         </details>
+      </section>
+      <section id="project-plan" class="project-plan" aria-label="Proje sıradaki işler" hidden>
+        <div class="heading"><h2>Sıradaki işler</h2><button id="snapshot-export" type="button" class="link" title="Seçili proje snapshotını indir"><svg class="icon"><use href="/icons.svg#file-text"/></svg></button></div>
+        <div id="project-plan-list" class="project-plan-list"></div>
       </section>
       <section aria-label="Oturumlar">
         <div class="search">
@@ -93,6 +98,28 @@
     </form>
   </dialog>
 
+  <dialog id="notify-settings">
+    <form id="notify-settings-form">
+      <h2>Bildirim ayarları</h2>
+      <label><input id="notify-errors" type="checkbox" checked> Hata bildirimleri</label>
+      <label><input id="notify-waiting" type="checkbox" checked> Soru/izin bildirimleri</label>
+      <label><input id="notify-done" type="checkbox" checked> Tamamlanan iş bildirimleri</label>
+      <div class="pair">
+        <label>Sessiz başlangıç
+          <input id="notify-quiet-start" type="time" value="22:00">
+        </label>
+        <label>Sessiz bitiş
+          <input id="notify-quiet-end" type="time" value="08:00">
+        </label>
+      </div>
+      <p class="hint">Quiet hours içinde bildirim gösterilmez.</p>
+      <div class="row end">
+        <button type="button" data-close>Vazgeç</button>
+        <button class="primary">Kaydet</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirm">
     <form method="dialog">
       <h2 id="confirm-title"></h2>
@@ -115,6 +142,25 @@
       <div class="row end">
         <button type="button" data-close>Vazgeç</button>
         <button class="primary">Projeyi ekle</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="workspace-dialog">
+    <form id="workspace-form">
+      <h2>Oturum workspace</h2>
+      <label>İsim
+        <input id="workspace-title" maxlength="120">
+      </label>
+      <label>Etiketler
+        <input id="workspace-tags" placeholder="backend, hata, release">
+      </label>
+      <label>Not
+        <textarea id="workspace-note" rows="4"></textarea>
+      </label>
+      <div class="row end">
+        <button type="button" data-close>Vazgeç</button>
+        <button class="primary">Kaydet</button>
       </div>
     </form>
   </dialog>

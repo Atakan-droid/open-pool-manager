@@ -302,9 +302,15 @@ export class Universe {
     const ring = sprite(ringTexture, '#ffffff', 0);
     const trail = new THREE.Line(trailGeometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     pivot.add(mesh, hit, glow, ring);
+    const badge = document.createElement('span');
+    badge.className = 'unread-badge';
+    badge.textContent = '!';
+    badge.hidden = true;
+    const label = this.#label('planet');
+    label.append(badge);
     const body = {
-      id: session.id, pivot, mesh, hit, glow, ring, trail, texture, label: this.#label('planet'),
-      angle: (seed % 6283) / 1000, orbit: 0, size: 0.5, grow: 0.001, speed: 0.1, status: null, moon: false, parent: null,
+      id: session.id, pivot, mesh, hit, glow, ring, trail, texture, label,
+      angle: (seed % 6283) / 1000, orbit: 0, size: 0.5, grow: 0.001, speed: 0.1, status: null, moon: false, parent: null, badge,
     };
     body.label.addEventListener('click', () => this.onSession(session.id));
     this.#bodies.set(session.id, body);
@@ -400,7 +406,9 @@ export class Universe {
     body.size = host ? (session.status === 'running' ? 0.34 : 0.24) : Math.min(1.15, 0.42 + Math.log10(1 + session.tokens / 1000) * 0.15);
     const base = (host ? 0.9 : 0.42) / Math.sqrt(orbit / 5);
     body.speed = base * (session.status === 'running' ? 0.75 : 0.16);
-    body.label.textContent = session.title;
+    body.badge.hidden = !session.alert;
+    body.badge.className = `unread-badge ${session.status === 'waiting' ? 'waiting' : session.status === 'failed' ? 'failed' : 'done'}`;
+    body.label.replaceChildren(body.badge, document.createTextNode(session.title));
     if (body.status !== session.status) {
       if (!fresh) this.#wave(body, STATUS_COLOR[session.status]);
       body.status = session.status;

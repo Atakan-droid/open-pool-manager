@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 — 2026-12-27
+
+### Added
+
+- Gezegen üzerinde okunmamış iş/soru ünlem badge'i
+- Oturum açıldığında okunmamış badge'in temizlenmesi
+- Waiting/failed/done için badge renkleri
+
 ## 0.9.0 — 2026-12-27
 
 ### Added

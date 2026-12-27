@@ -17,6 +17,7 @@ Open Pool Manager, OpenCode oturumlarını yerel bir masaüstü kontrol paneli o
 - Oturum arama ve proje odaklı filtreleme
 - Durum, sağlayıcı ve oturum türü filtreleri
 - Hatalı oturumlar için fallback model ve tekrar deneme
+- Gezegen üzerinde okunmamış tamamlanma/soru ünlem badge'i
 - MCP health ve ardışık hata sayısı
 - Limit düşük/yeni yenilenme bildirimleri
 - Önemli oturumları sabitleme

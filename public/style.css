@@ -58,6 +58,10 @@ textarea { resize: vertical; }
 .tag { position: absolute; top: 0; left: 0; pointer-events: auto; border: 0; background: none; padding: 2px 8px; font-size: 13px; line-height: 20px; max-width: 240px; display: block; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 6px var(--space), 0 0 3px var(--space), 0 1px 2px var(--space); transition: none; }
 .tag.star { font-weight: 650; font-size: 14px; }
 .tag.planet { border-radius: 6px; background: rgb(5 9 13 / .72); }
+.unread-badge { position: absolute; right: -10px; top: -11px; width: 22px; height: 22px; display: grid; place-items: center; border: 2px solid var(--space); border-radius: 50%; background: var(--done); color: #071018; font-size: 13px; font-weight: 900; line-height: 1; box-shadow: 0 4px 14px rgb(0 0 0 / .45); }
+.unread-badge.waiting { background: var(--waiting); }
+.unread-badge.failed { background: var(--failed); }
+.unread-badge.done { background: var(--done); }
 .tag[data-status=running] { color: var(--running); }
 .tag[data-status=waiting] { color: var(--waiting); }
 .tag[data-status=done] { color: var(--done); }
@@ -128,6 +132,17 @@ textarea { resize: vertical; }
 .removed { padding: 4px 8px 0; font-size: 13px; }
 .removed summary { cursor: pointer; color: var(--muted); padding: 4px 0; border-radius: 6px; }
 .removed .project .name { padding: 6px 0; color: var(--muted); }
+.project-plan { margin: 12px 4px 4px; border: 1px solid var(--line); border-radius: 10px; background: rgb(0 0 0 / .12); padding: 8px 6px; }
+.project-plan-list { display: grid; gap: 3px; }
+.project-task { width: 100%; justify-content: flex-start; border: 0; background: transparent; text-align: left; padding: 7px 6px; }
+.project-task:hover { background: var(--raise-2); }
+.project-task > span:last-child { display: grid; min-width: 0; }
+.project-task b { overflow: hidden; text-overflow: ellipsis; }
+.project-task small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-task.running .task-status { color: var(--running); }
+.project-task.waiting .task-status { color: var(--waiting); }
+.project-task.failed .task-status { color: var(--failed); }
+.task-status { width: 24px; height: 24px; display: grid; place-items: center; }
 
 .search { position: relative; margin: 16px 4px 4px; }
 .search .icon { position: absolute; left: 11px; top: 12px; color: var(--muted); pointer-events: none; }
