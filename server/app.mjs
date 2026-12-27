@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -82,8 +82,11 @@ function openTerminal(command, cwd) {
 
 const isPaths = (value) => Array.isArray(value) && value.length <= 500 && value.every((x) => typeof x === 'string' && x.length < 1000);
 
-/** `settings` is the file that remembers which projects the user added or removed. */
-export function createApp({ source, token, port, settings, limits = async () => [], terminal = openTerminal }) {
+/**
+ * `settings` is the file that remembers which projects the user added or removed.
+ * `next` keeps each project's queue of next work: findProject, list, claim, handOver, release and finish.
+ */
+export function createApp({ source, token, port, settings, limits = async () => [], terminal = openTerminal, next = null }) {
   let sessions = new Map();
 
   const loadProjects = async () => {
@@ -203,6 +206,22 @@ export function createApp({ source, token, port, settings, limits = async () => 
     return resolve(cwd);
   };
 
+  /* Next work. Agents change the same queue, so every change goes through the module's lock. */
+  const places = new Map(); // folder -> the queue it belongs to; finding it reads many notes
+  const queueOf = async (cwd) => {
+    if (!next) throw new PanelError('Sıradaki işler bağlı değil', 501);
+    const directory = await folder(cwd);
+    if (!(places.get(directory)?.until > Date.now())) places.set(directory, { until: Date.now() + 60000, project: next.findProject(directory) });
+    return places.get(directory).project;
+  };
+  /** Runs one change; what the queue refuses is for the user to read, not a crash. */
+  const queued = (work) => {
+    try { return work(); } catch (error) {
+      if (['taken', 'missing', 'locked', 'invalid'].includes(error.code)) throw new PanelError(error.message, 409);
+      throw error;
+    }
+  };
+
   const actions = {
     prompt: async ({ id, text, provider, model }) => {
       checkModel(provider, model);
@@ -243,10 +262,32 @@ export function createApp({ source, token, port, settings, limits = async () => 
       await writeFile(settings, JSON.stringify({ added, hidden }, null, 2));
     },
     folder: async ({ cwd }) => ({ cwd: await folder(cwd) }),
-    async create({ cwd, text, provider, model }) {
+    /** `task` starts an item of the queue: it is claimed first, so two starts cannot both get it. */
+    async create({ cwd, text, provider, model, task }) {
       const directory = await folder(cwd);
       checkModel(provider, model);
-      return { id: await source.create({ cwd: directory, text: needText(text), provider, model }) };
+      const input = { cwd: directory, text: needText(text), provider, model };
+      if (task === undefined) return { id: await source.create(input) };
+      const queue = await queueOf(directory);
+      if (typeof task !== 'string' || !queue) throw new PanelError('Sıradaki iş bulunamadı', 404);
+      const panel = `panel-${randomUUID().slice(0, 8)}`;
+      queued(() => next.claim(queue, task, panel));
+      let id;
+      try {
+        id = await source.create({ ...input, text: `${input.text}\n\nBu iş projenin sıradaki işler kuyruğundan alındı (${task}) ve bu oturuma ayrıldı. Bitince kuyrukta kapat.` });
+      } catch (error) {
+        queued(() => next.release(queue, task, panel));
+        throw error;
+      }
+      queued(() => next.handOver(queue, task, panel, id));
+      return { id };
+    },
+    /** The user may finish or free any item, also one a session holds. */
+    async 'next-change'({ cwd, id, change }) {
+      const queue = await queueOf(cwd);
+      if (typeof id !== 'string' || !['finish', 'release'].includes(change)) throw new PanelError('Geçersiz işlem');
+      if (!queue) throw new PanelError('Sıradaki iş bulunamadı', 404);
+      queued(() => next[change](queue, id, 'panel', true));
     },
     /** With `id` the prompt goes to that session, otherwise to a new one in the folder. */
     async schedule({ id, cwd, name, trigger, text, provider, model }) {
@@ -309,6 +350,11 @@ export function createApp({ source, token, port, settings, limits = async () => 
         const session = await find(url.searchParams.get('id'));
         const messages = await source.messages(session);
         return reply(200, { messages, writing: writing.get(session.id) || null });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/next') {
+        if (!next) return reply(200, { linked: false, project: null, tasks: [] });
+        const queue = await queueOf(url.searchParams.get('cwd'));
+        return reply(200, { linked: true, project: queue?.name || null, tasks: queue ? next.list(queue) : [] });
       }
       if (req.method === 'GET' && url.pathname === '/api/last-prompt') {
         return reply(200, { prompt: await source.lastPrompt(await find(url.searchParams.get('id'))) });

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0 — 2026-12-27
+
+### Added
+
+- Proje seçilince “Sıradaki işler”, projenin Obsidian'daki iş kuyruğunu gösterir; tamamlanan oturumlar artık burada listelenmez
+- Kuyruktaki işle tek tıkla oturum başlatılır. İş önce üstlenilir, bu yüzden iki oturum aynı işi alamaz
+- İşi üstlenen oturuma gitme, işi geri alma ve bitti olarak işaretleme
+
+### Fixed
+
+- Modeller başka bir pencerede yüklendiyse “Yeni oturum” sağlayıcı listesi boş kalmaz
+
 ## 0.11.0 — 2026-12-27
 
 ### Added

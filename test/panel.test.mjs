@@ -16,7 +16,7 @@ import { buildTrigger, describeTrigger, projectOfSchedule } from '../public/sche
 
 const TOKEN = 't'.repeat(64);
 
-async function panel(t) {
+async function panel(t, next) {
   const calls = [];
   const dir = mkdtempSync(join(tmpdir(), 'panel-'));
   const settings = join(dir, 'projects.json');
@@ -44,7 +44,7 @@ async function panel(t) {
   await new Promise((r) => probe.once('listening', r));
   const { port } = probe.address();
   await new Promise((r) => probe.close(r));
-  const server = createApp({ source, token: TOKEN, port, settings, terminal: (...a) => calls.push(['terminal', ...a]) });
+  const server = createApp({ source, token: TOKEN, port, settings, next, terminal: (...a) => calls.push(['terminal', ...a]) });
   await new Promise((r) => server.listen(port, '127.0.0.1', r));
   t.after(() => server.close());
   const call = (method, path, { body, token = TOKEN, host = `127.0.0.1:${port}`, type = 'application/json' } = {}) =>
@@ -357,4 +357,42 @@ test('scheduled prompts read as commands, and a failed turn says why', () => {
   ]);
   assert.deepEqual(messages.map((m) => [m.role, m.text]), [['user', 'rapor yaz'], ['assistant', 'Hata: model yok']]);
   assert.equal(lastActivity(messages), 'Hata: model yok');
+});
+
+test('a queue item is claimed before its session starts, and freed when the start fails', async (t) => {
+  const log = [];
+  const refuse = () => { throw Object.assign(new Error('başkası aldı'), { code: 'taken' }); };
+  const next = {
+    findProject: () => ({ name: 'P' }),
+    list: () => [{ id: 'n-1', title: 'iş' }],
+    claim: (q, id, by) => { if (id === 'n-2') refuse(); log.push(['claim', id, by]); },
+    handOver: (q, id, from, to) => log.push(['handOver', id, from, to]),
+    release: (q, id, by, force) => log.push(['release', id, by, force]),
+    finish: (q, id, by, force) => log.push(['finish', id, by, force]),
+  };
+  const { call, calls, source } = await panel(t, next);
+  const cwd = tmpdir();
+  const post = async (name, body) => (await call('POST', `/api/${name}`, { body })).status;
+  assert.deepEqual((await call('GET', `/api/next?cwd=${encodeURIComponent(cwd)}`)).body, { linked: true, project: 'P', tasks: [{ id: 'n-1', title: 'iş' }] });
+  assert.equal(await post('create', { cwd, text: 'yap', task: 'n-1' }), 200);
+  const by = log[0][2];
+  assert.match(by, /^panel-/);
+  assert.deepEqual(log.splice(0), [['claim', 'n-1', by], ['handOver', 'n-1', by, 'new']]);
+  assert.match(calls.pop()[1].text, /^yap\n\n.*n-1/s);
+  assert.equal(await post('create', { cwd, text: 'yap', task: 'n-2' }), 409);
+  assert.deepEqual(calls, []); // no session for an item someone else holds
+  source.create = async () => { throw new Error('servis kapalı'); };
+  t.mock.method(console, 'error', () => {});
+  assert.equal(await post('create', { cwd, text: 'yap', task: 'n-1' }), 500);
+  assert.deepEqual(log.splice(0).map((x) => x[0]), ['claim', 'release']);
+  assert.equal(await post('next-change', { cwd, id: 'n-1', change: 'finish' }), 200);
+  assert.deepEqual(log.splice(0), [['finish', 'n-1', 'panel', true]]);
+  assert.equal(await post('next-change', { cwd, id: 'n-1', change: 'findProject' }), 400);
+});
+
+test('without a queue the panel says so and works on', async (t) => {
+  const { call } = await panel(t);
+  assert.deepEqual((await call('GET', '/api/next?cwd=x')).body, { linked: false, project: null, tasks: [] });
+  assert.equal((await call('POST', '/api/create', { body: { cwd: tmpdir(), text: 'yap' } })).status, 200);
+  assert.equal((await call('POST', '/api/create', { body: { cwd: tmpdir(), text: 'yap', task: 'n-1' } })).status, 501);
 });

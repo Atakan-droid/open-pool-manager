@@ -342,21 +342,55 @@ async function restoreProject(project) {
   toast(`${project.label} geri geldi`);
 }
 
-let selectedProjectId = null;
+/* Sıradaki işler: the queue the agents keep in Obsidian, shown for the one chosen project */
 
-function renderProjectPlan(project) {
+let selectedProjectId = null;
+let nextWork = { id: null, tasks: [] };
+let nextSignature = '';
+const chosenProject = () => (filter.size === 1 ? projects.find((p) => filter.has(p.id)) : null);
+
+async function loadNext() {
+  const project = chosenProject();
+  if (!project) return;
+  let found;
+  try { found = await request(`/api/next?cwd=${encodeURIComponent(project.cwd)}`); } catch (error) { found = { error: error.message, tasks: [] }; }
+  if (chosenProject()?.id !== project.id) return;
+  nextWork = { id: project.id, ...found };
+  renderNext();
+}
+
+function renderNext() {
+  const project = chosenProject();
   selectedProjectId = project?.id || null;
   $('project-plan').hidden = !project;
   if (!project) return;
-  const rows = [...project.sessions].sort((a, b) => {
-    const rank = (s) => s.status === 'waiting' ? 0 : s.status === 'running' ? 1 : s.status === 'failed' ? 2 : 3;
-    return rank(a) - rank(b) || b.updatedAt - a.updatedAt;
-  });
-  $('project-plan-list').replaceChildren(...rows.map((session) => el('button', {
-    type: 'button', class: `project-task ${session.status}`, onclick: () => select(session.id),
-  },
-    el('span', { class: 'task-status' }, icon(statusIcon(session))),
-    el('span', {}, el('b', {}, session.title), el('small', {}, session.activity || STATUS[session.status])))));
+  if (nextWork.id !== project.id) {
+    nextWork = { id: project.id, loading: true, tasks: [] };
+    loadNext();
+  }
+  const { tasks, loading, error, linked, project: queue } = nextWork;
+  const holder = (t) => t.claim && sessions.find((s) => s.id === t.claim.by);
+  const signature = JSON.stringify([nextWork, tasks.map((t) => holder(t)?.title)]);
+  if (signature === nextSignature) return;
+  nextSignature = signature;
+  const button = (t, label, name, onclick) => el('button', { type: 'button', class: 'icon-only', title: label, 'aria-label': `${label}: ${t.title}`, onclick }, icon(name));
+  const change = (t, how, done) => act('next-change', { cwd: project.cwd, id: t.id, change: how }, done);
+  $('project-plan-list').replaceChildren(...tasks.map((t) => {
+    const session = holder(t);
+    return el('div', { class: `schedule next${t.claim ? ' taken' : ''}` },
+      el('div', { class: 'next-text', title: t.detail || null },
+        el('b', {}, t.title),
+        t.detail && el('small', { class: 'clamp' }, t.detail),
+        t.claim && (session
+          ? el('button', { type: 'button', class: 'link', onclick: () => select(session.id) }, `Üstlenen: ${session.title}`)
+          : el('small', {}, `Başka oturumda, ${when(t.claim.at)}`))),
+      el('div', { class: 'schedule-actions' },
+        !t.claim && button(t, 'Bu işle oturum başlat', 'rocket', () => openCreate(project.cwd, t)),
+        t.claim && button(t, 'Oturumdan geri al', 'x', async () => {
+          if (await ask('İş geri alınsın mı?', `“${t.title}” yeniden sıraya girer. Onu üstlenen oturum durmaz.`, 'Geri al')) change(t, 'release', 'İş yeniden sırada');
+        }),
+        button(t, 'Bitti olarak işaretle', 'circle-check', () => change(t, 'finish', 'İş bitti olarak işaretlendi'))));
+  }), ...(tasks.length ? [] : [el('p', { class: 'hint' }, loading ? 'Okunuyor…' : error || (!linked ? 'Obsidian bağlantısı ayarlanmamış.' : queue ? 'Sırada iş yok.' : 'Obsidian’da bu klasöre bağlı proje yok.'))]));
 }
 
 async function openProject(project) {
@@ -368,7 +402,6 @@ async function openProject(project) {
   filter.add(project.id);
   store.write('panel-filter', [...filter]);
   render();
-  renderProjectPlan(project);
   universe?.focusProject(project.id);
 }
 
@@ -1046,19 +1079,36 @@ $('export-form').addEventListener('submit', async (event) => {
   dialog.close();
 });
 
-async function openCreate(cwd) {
+let createTask = null; // the queue item the open dialog starts
+
+/** A model the project has used; without one OpenCode may pick a model the account cannot use. */
+function useProjectModel(cwd) {
+  const known = projects.find((p) => p.cwd === cwd)?.sessions.filter((s) => !s.parentID && s.provider && s.model).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  if (!known || ![...$('c-provider').options].some((o) => o.value === known.provider)) return;
+  $('c-provider').value = known.provider;
+  fillModels();
+  $('c-model').value = known.model;
+}
+
+async function openCreate(cwd, task = null) {
+  if (createTask && !task) $('c-text').value = '';
+  createTask = task;
+  $('create-title').textContent = task ? 'Sıradaki işi başlat' : 'Yeni oturum';
+  $('c-cwd').readOnly = Boolean(task);
+  if (task) $('c-text').value = [task.title, task.detail].filter(Boolean).join('\n\n');
   $('c-error').hidden = true;
   $('c-template').replaceChildren(el('option', { value: '' }, 'Şablon seçilmedi'), ...templates.map((template, i) => el('option', { value: String(i) }, template.name)));
   const only = filter.size === 1 ? projects.find((p) => filter.has(p.id)) : null;
   $('c-cwd').value = cwd || current()?.cwd || only?.cwd || $('c-cwd').value;
   $('folders').replaceChildren(...projects.map((p) => el('option', { value: p.cwd })));
   $('create').showModal();
-  if (models.length) return;
+  if ($('c-provider').options.length) return void (task && useProjectModel(cwd));
   $('c-provider').replaceChildren(el('option', { value: '' }, 'OpenCode varsayılanı'));
   fillModels();
   try { models = await request('/api/models'); } catch (error) { toast(error.message, true); }
   const providers = [...new Set(models.map((m) => m.provider))].sort((a, b) => (b === 'openrouter') - (a === 'openrouter') || a.localeCompare(b));
   $('c-provider').append(...providers.map((p) => el('option', { value: p }, p)));
+  if (task && createTask === task) useProjectModel(cwd);
 }
 
 $('c-template').addEventListener('change', () => {
@@ -1132,7 +1182,7 @@ $('create-form').addEventListener('submit', (event) => {
   event.preventDefault();
   submitting(event.target, $('c-error'), async () => {
     const provider = $('c-provider').value || undefined;
-    const { id } = await request('/api/create', { cwd: $('c-cwd').value.trim(), text: $('c-text').value, provider, model: provider && $('c-model').value.trim() });
+    const { id } = await request('/api/create', { cwd: $('c-cwd').value.trim(), text: $('c-text').value, provider, model: provider && $('c-model').value.trim(), task: createTask?.id });
     $('c-text').value = '';
     await refresh();
     const home = removed.find((p) => p.sessions.some((s) => s.id === id));
@@ -1143,7 +1193,7 @@ $('create-form').addEventListener('submit', (event) => {
 });
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
 
-$('all').addEventListener('click', () => { filter.clear(); store.write('panel-filter', []); selectedProjectId = null; $('project-plan').hidden = true; render(); });
+$('all').addEventListener('click', () => { filter.clear(); store.write('panel-filter', []); render(); });
 $('search').addEventListener('input', renderList);
 $('filter-status').addEventListener('change', renderList);
 $('filter-provider').addEventListener('change', renderList);
@@ -1421,6 +1471,7 @@ function render() {
   renderList();
   renderDetail();
   renderSummary();
+  renderNext();
   renderSchedules();
   if (card.id) renderCard();
   universe?.update(projects, filter);
@@ -1444,6 +1495,7 @@ async function refresh() {
     loaded = true;
     refresh.failed = false;
     changed();
+    loadNext();
   } catch (error) {
     if (error.status === 401) {
       $('list').replaceChildren(el('p', { class: 'empty' }, 'Panel anahtarı yok ya da eski. Paneli “npm start” ile açın.'));

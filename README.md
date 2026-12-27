@@ -15,6 +15,7 @@ Open Pool Manager, OpenCode oturumlarını yerel bir masaüstü kontrol paneli o
 - Proje ekleme, gizleme ve geri getirme
 - Gezegenin üzerine gelince durum ve son komut özeti
 - Proje bazlı zamanlanmış işler
+- Obsidian'daki proje kuyruğundan sıradaki işler
 - Terminalde oturumu açma
 - Oturum arama ve proje odaklı filtreleme
 - Önceki oturumlar açılır/kapanır dropdown ve özel arama alanı
@@ -77,6 +78,16 @@ npm start
 - Yıldızla eşleşen proje görünümüne odaklanır.
 - Oturum listesi seçili projeyi filtreler.
 - Üstteki “Filtreyi temizle” ile tüm projeler tekrar gösterilir.
+
+### Sıradaki işler
+
+Proje seçilince, ajanların o proje için tuttuğu iş kuyruğu görünür. Kuyruğu panel tutmaz; `~/.agent-panel/config.json` onu yöneten modülü gösterir:
+
+```json
+{ "nextTasks": "C:/yol/next_tasks.mjs" }
+```
+
+Modül `findProject(klasör)`, `list`, `claim`, `handOver`, `release` ve `finish` fonksiyonlarını dışa aktarır. Ayar yoksa panel kuyruksuz çalışır.
 
 ### İş zamanlama
 

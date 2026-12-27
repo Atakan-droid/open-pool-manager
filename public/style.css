@@ -166,6 +166,12 @@ body.resizing, body.resizing * { cursor: ew-resize !important; user-select: none
 .schedule-actions { display: flex; }
 .schedule-actions button { border: 0; background: none; padding: 6px; color: var(--muted); }
 .schedule-actions button:hover { color: var(--text); }
+.next { align-items: flex-start; padding: 6px 0 6px 8px; }
+.next-text { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 1px; overflow-wrap: anywhere; }
+.next-text small { color: var(--muted); -webkit-line-clamp: 2; }
+.next-text .link { max-width: 100%; padding: 0; color: var(--running); text-align: left; white-space: normal; }
+.next.taken b { color: var(--muted); }
+#project-plan .hint { padding: 2px 6px 4px; }
 #schedules .hint { padding: 2px 6px 4px; }
 #schedule-new { border: 0; background: none; padding: 5px; }
 

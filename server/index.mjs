@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import tls from 'node:tls';
 import { createApp } from './app.mjs';
 import { createLimits } from './limits.mjs';
@@ -34,8 +35,19 @@ async function loadToken() {
   return token;
 }
 
+/** The queue of next work lives outside the panel; config.json names the module that keeps it. */
+async function loadNext() {
+  try {
+    const { nextTasks } = JSON.parse(await readFile(join(home, 'config.json'), 'utf8'));
+    return nextTasks ? await import(pathToFileURL(nextTasks).href) : null;
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Sıradaki işler açılamadı:', error.message);
+    return null;
+  }
+}
+
 const token = await loadToken();
-const server = createApp({ source: opencode, token, port, settings: join(home, 'projects.json'), limits: createLimits({ credentials: opencode.credentials, file: join(home, 'limits.json') }) });
+const server = createApp({ source: opencode, token, port, settings: join(home, 'projects.json'), limits: createLimits({ credentials: opencode.credentials, file: join(home, 'limits.json') }), next: await loadNext() });
 
 server.on('error', (error) => {
   console.error(error.code === 'EADDRINUSE' ? `${port} portu dolu. Panel zaten açık olabilir; değilse PANEL_PORT ile başka port verin.` : error.message);
