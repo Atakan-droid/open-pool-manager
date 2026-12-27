@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.4 — 2026-12-27
+
+### Changed
+
+- Önceki oturumlar dropdown içinde açılıp kapanabilir hâle geldi
+- Önceki oturumlar için kendi arama alanı eklendi
+- Proje, oturum ve önceki oturum bölümleri görsel olarak ayrıldı
+
 ## 0.10.3 — 2026-12-27
 
 ### Changed

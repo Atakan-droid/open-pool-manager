@@ -45,6 +45,10 @@
         <div class="heading"><h2>Sıradaki işler</h2><button id="snapshot-export" type="button" class="link" title="Seçili proje snapshotını indir"><svg class="icon"><use href="/icons.svg#file-text"/></svg></button></div>
         <div id="project-plan-list" class="project-plan-list"></div>
       </section>
+      <section id="schedules" class="project-plan" aria-labelledby="schedules-title">
+        <div class="heading"><h2 id="schedules-title">Zamanlanmış işler</h2><button id="schedule-new" type="button" class="icon-only" title="İş zamanla" aria-label="İş zamanla"><svg class="icon"><use href="/icons.svg#plus"/></svg></button></div>
+        <div id="schedule-list" class="project-plan-list"></div>
+      </section>
       <section aria-label="Oturumlar">
         <div class="search">
           <svg class="icon"><use href="/icons.svg#search"/></svg>
@@ -76,6 +80,8 @@
       <div id="limits-list"></div>
     </details>
   </aside>
+
+  <div id="planet-card" class="planet-card" role="group" aria-label="Oturum özeti" hidden></div>
 
   <main id="detail" class="detail" aria-label="Seçili oturum" hidden></main>
   <div id="nav-resizer" class="panel-resizer nav-resizer" role="separator" aria-label="Sol panel genişliği" title="Sol panel genişliğini değiştir"></div>
@@ -218,6 +224,70 @@
       <div class="row end">
         <button type="button" data-close>Vazgeç</button>
         <button class="primary">Modeli seç</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="schedule-dialog">
+    <form id="schedule-form">
+      <h2>İş zamanla</h2>
+      <div class="pair even">
+        <label>Proje
+          <select id="s-project" required></select>
+        </label>
+        <label>Çalışacağı oturum
+          <select id="s-target"></select>
+        </label>
+      </div>
+      <label>İşin adı
+        <input id="s-name" maxlength="120" required autocomplete="off" placeholder="Örn. Sabah test raporu">
+      </label>
+      <div class="pair even">
+        <label>Ne zaman
+          <select id="s-kind">
+            <option value="daily">Her gün</option>
+            <option value="weekdays">Hafta içi her gün</option>
+            <option value="weekly">Haftada bir</option>
+            <option value="at">Bir kez</option>
+            <option value="every">Belirli aralıkla</option>
+            <option value="cron">Cron ifadesi</option>
+          </select>
+        </label>
+        <label data-when="weekly">Gün
+          <select id="s-day"></select>
+        </label>
+        <label data-when="daily weekdays weekly">Saat
+          <input id="s-time" type="time" value="09:00">
+        </label>
+        <label data-when="at">Tarih ve saat
+          <input id="s-at" type="datetime-local">
+        </label>
+        <label data-when="every">Aralık
+          <input id="s-every" type="number" min="1" step="1" value="1">
+        </label>
+        <label data-when="every">Birim
+          <select id="s-unit">
+            <option value="minutes">dakika</option>
+            <option value="hours" selected>saat</option>
+            <option value="days">gün</option>
+          </select>
+        </label>
+        <label data-when="cron">Cron
+          <input id="s-cron" spellcheck="false" autocomplete="off" placeholder="0 9 * * 1-5">
+        </label>
+      </div>
+      <label>Yapılacak iş
+        <textarea id="s-text" rows="5" required placeholder="Ajanın her çalışmada alacağı komut"></textarea>
+      </label>
+      <label id="s-model-row">Model
+        <input id="s-model" list="s-models" spellcheck="false" autocomplete="off" placeholder="OpenCode varsayılanı">
+        <datalist id="s-models"></datalist>
+      </label>
+      <p class="hint">Bilgisayar açık ve OpenCode servisi çalışıyor olmalı. Kaçırılan saat, servis açılınca bir kez çalışır. Ajan izin isterse oturum sizi bekler.</p>
+      <p id="s-error" class="error" role="alert" hidden></p>
+      <div class="row end">
+        <button type="button" data-close>Vazgeç</button>
+        <button class="primary"><svg class="icon"><use href="/icons.svg#calendar-clock"/></svg>Zamanla</button>
       </div>
     </form>
   </dialog>

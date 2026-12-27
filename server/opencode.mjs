@@ -183,6 +183,17 @@ export function promptBody(text, model) {
   };
 }
 
+const AUTOMATION = '/api/experimental/automation';
+
+/** What the panel shows for one of OpenCode's automations. */
+export function toSchedule(a) {
+  return {
+    id: a.id, name: a.name, sessionID: a.sessionID || null, cwd: a.directory, trigger: a.trigger,
+    text: block(a.action.prompt ?? a.action.command ?? a.action.code, 2000), status: a.status, running: Boolean(a.running),
+    nextAt: a.nextDueAt || null, lastAt: a.lastRunAt || null, outcome: a.lastOutcome || null, runs: a.runCount,
+  };
+}
+
 export const opencode = {
   models,
   mcp,
@@ -227,6 +238,35 @@ export const opencode = {
   },
 
   messages: (session) => readMessages(session.id, 60),
+
+  /** The last thing the user asked for. It can be far behind the latest messages, so it is read by type. */
+  async lastPrompt(session) {
+    const { data: [row] } = await api('GET', `${at(session.id)}/message?type=user&limit=1&order=desc`);
+    return row ? { text: clip(row.text, 600), at: row.time.created } : null;
+  },
+
+  schedules: async () => (await api('GET', AUTOMATION)).data.map(toSchedule),
+
+  /** OpenCode sends scheduled prompts to a session, so a schedule without one gets its own in the folder. */
+  async schedule({ session, cwd, name, trigger, text, provider, model }) {
+    let id = session?.id;
+    if (!id) {
+      const body = { title: name, location: { directory: cwd } };
+      if (provider && model) body.model = { id: model, providerID: provider };
+      id = (await api('POST', '/api/session', body, 120000)).data.id;
+    }
+    try {
+      const { data } = await api('POST', AUTOMATION, { sessionID: id, name, trigger, action: { type: 'prompt', prompt: text } });
+      return toSchedule(data);
+    } catch (error) {
+      if (!session) await api('DELETE', at(id)).catch(() => {}); // the empty session has no use without its schedule
+      throw error;
+    }
+  },
+
+  changeSchedule: (id, change) => (change === 'delete'
+    ? api('DELETE', `${AUTOMATION}/${encodeURIComponent(id)}`)
+    : api('POST', `${AUTOMATION}/${encodeURIComponent(id)}/${change}`)),
 
   prompt: (session, text, model) => api('POST', `${at(session.id)}/prompt`, promptBody(text, model)),
 

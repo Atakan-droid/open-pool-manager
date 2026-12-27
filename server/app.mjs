@@ -24,6 +24,7 @@ const FILES = {
   '/app.js': ['app.js', JS],
   '/universe.js': ['universe.js', JS],
   '/projects.js': ['projects.js', JS],
+  '/schedules.js': ['schedules.js', JS],
   '/forms.js': ['forms.js', JS],
   '/notices.js': ['notices.js', JS],
   '/icons.svg': ['icons.svg', 'image/svg+xml'],
@@ -52,6 +53,20 @@ async function readBody(req) {
 const needText = (value) => {
   if (typeof value !== 'string' || !value.trim()) throw new PanelError('Komut boş olamaz');
   return value.trim();
+};
+
+const checkModel = (...values) => {
+  for (const value of values) {
+    if (value && (typeof value !== 'string' || !/^[\w.:/@-]+$/.test(value))) throw new PanelError('Geçersiz model adı');
+  }
+};
+
+/** Only the timers the panel offers; OpenCode itself checks that the time or cron makes sense. */
+const needTrigger = (value) => {
+  const field = { at: 'at', every: 'every', cron: 'cron' }[value?.type];
+  if (!field || typeof value[field] !== 'string' || !value[field].trim() || value[field].length > 100) throw new PanelError('Geçersiz zamanlama');
+  if (value.tz !== undefined && (typeof value.tz !== 'string' || value.tz.length > 60)) throw new PanelError('Geçersiz saat dilimi');
+  return { type: value.type, [field]: value[field].trim(), ...(value.tz ? { tz: value.tz } : {}) };
 };
 
 function openTerminal(command, cwd) {
@@ -90,9 +105,11 @@ export function createApp({ source, token, port, settings, limits = async () => 
     }
     sessions = next;
   });
+  const schedules = cached(3000, async () => source.schedules());
   const state = async () => {
-    await load();
-    return { sessions: [...sessions.values()] };
+    // Schedules are an extra: when OpenCode cannot list them, null tells the page and the sessions still show.
+    const [plans] = await Promise.all([schedules().catch(() => null), load()]);
+    return { sessions: [...sessions.values()], schedules: plans };
   };
 
   /* Live updates. One subscription to OpenCode serves every open page and stops with the last one. */
@@ -188,9 +205,7 @@ export function createApp({ source, token, port, settings, limits = async () => 
 
   const actions = {
     prompt: async ({ id, text, provider, model }) => {
-      for (const value of [provider, model]) {
-        if (value && (typeof value !== 'string' || !/^[\w.:/@-]+$/.test(value))) throw new PanelError('Geçersiz model adı');
-      }
+      checkModel(provider, model);
       void await source.prompt(await find(id), needText(text), provider && model ? { provider, id: model } : null);
     },
     async stop({ id }) {
@@ -230,10 +245,21 @@ export function createApp({ source, token, port, settings, limits = async () => 
     folder: async ({ cwd }) => ({ cwd: await folder(cwd) }),
     async create({ cwd, text, provider, model }) {
       const directory = await folder(cwd);
-      for (const value of [provider, model]) {
-        if (value && (typeof value !== 'string' || !/^[\w.:/@-]+$/.test(value))) throw new PanelError('Geçersiz model adı');
-      }
+      checkModel(provider, model);
       return { id: await source.create({ cwd: directory, text: needText(text), provider, model }) };
+    },
+    /** With `id` the prompt goes to that session, otherwise to a new one in the folder. */
+    async schedule({ id, cwd, name, trigger, text, provider, model }) {
+      if (typeof name !== 'string' || !name.trim() || name.length > 120) throw new PanelError('İşe bir ad verin');
+      checkModel(provider, model);
+      const target = id ? { session: await find(id) } : { cwd: await folder(cwd), provider, model };
+      return { schedule: await source.schedule({ ...target, name: name.trim(), trigger: needTrigger(trigger), text: needText(text) }) };
+    },
+    async 'schedule-change'({ id, change }) {
+      if (!['pause', 'resume', 'run', 'delete'].includes(change)) throw new PanelError('Geçersiz işlem');
+      schedules.clear();
+      if (!(await schedules()).some((s) => s.id === id)) throw new PanelError('Zamanlanmış iş bulunamadı', 404);
+      await source.changeSchedule(id, change);
     },
   };
 
@@ -284,12 +310,16 @@ export function createApp({ source, token, port, settings, limits = async () => 
         const messages = await source.messages(session);
         return reply(200, { messages, writing: writing.get(session.id) || null });
       }
+      if (req.method === 'GET' && url.pathname === '/api/last-prompt') {
+        return reply(200, { prompt: await source.lastPrompt(await find(url.searchParams.get('id'))) });
+      }
       if (req.method === 'GET' && url.pathname === '/api/events') return watch(req, res);
       if (req.method === 'GET' && url.pathname === '/api/limits') return reply(200, await limits(url.searchParams.has('force')));
       const name = url.pathname.replace('/api/', '');
       if (req.method === 'POST' && Object.hasOwn(actions, name)) {
         const result = await actions[name](await readBody(req));
         load.clear();
+        schedules.clear();
         return reply(200, { ok: true, ...result });
       }
       throw new PanelError('Bulunamadı', 404);

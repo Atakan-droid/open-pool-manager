@@ -12,6 +12,7 @@ import { news } from '../public/notices.js';
 import { panelStatus, promptBody, restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
 import { buildAnswer, visibleFields } from '../public/forms.js';
 import { groupProjects, sessionNeedsAlert } from '../public/projects.js';
+import { buildTrigger, describeTrigger, projectOfSchedule } from '../public/schedules.js';
 
 const TOKEN = 't'.repeat(64);
 
@@ -34,6 +35,10 @@ async function panel(t) {
     dismiss: async (s, id) => { calls.push(['dismiss', s.id, id]); },
     create: async (input) => { calls.push(['create', input]); return 'new'; },
     terminal: (s) => ['prog', s.id],
+    lastPrompt: async (s) => ({ text: `son ${s.id}`, at: 1 }),
+    schedules: async () => [{ id: 'aut_1' }],
+    schedule: async (input) => { calls.push(['schedule', input]); return { id: 'aut_2' }; },
+    changeSchedule: async (id, change) => { calls.push(['change', id, change]); },
   };
   const probe = createApp({ source, token: TOKEN, port: 0 }).listen(0, '127.0.0.1');
   await new Promise((r) => probe.once('listening', r));
@@ -290,4 +295,56 @@ test('OpenCode messages become text and tool rows', () => {
   assert.deepEqual([rows[1].summary, rows[1].text], ['a.txt', 'içerik']);
   assert.equal(lastActivity(rows), 'read: a.txt');
   assert.equal(describeInput('{"command":"dir"}'), 'dir');
+});
+
+test('schedules reach a session or a folder, and only listed ones change', async (t) => {
+  const { call, calls, source } = await panel(t);
+  const post = async (name, body) => (await call('POST', `/api/${name}`, { body })).status;
+  const trigger = { type: 'cron', cron: '0 9 * * *', tz: 'Europe/Istanbul' };
+  assert.equal(await post('schedule', { cwd: tmpdir(), name: ' Rapor ', trigger: { ...trigger, extra: 1 }, text: 'yaz', provider: 'p', model: 'm' }), 200);
+  assert.deepEqual(calls.pop(), ['schedule', { cwd: tmpdir(), provider: 'p', model: 'm', name: 'Rapor', trigger, text: 'yaz' }]);
+  assert.equal(await post('schedule', { id: 'a', cwd: 'yok', name: 'x', trigger, text: 'yaz' }), 200);
+  assert.equal(calls.pop()[1].session.id, 'a');
+  assert.equal(await post('schedule', { cwd: 'goreli', name: 'x', trigger, text: 'yaz' }), 400);
+  assert.equal(await post('schedule', { cwd: tmpdir(), name: ' ', trigger, text: 'yaz' }), 400);
+  assert.equal(await post('schedule', { cwd: tmpdir(), name: 'x', trigger: { type: 'event', server: 's', event: 'e' }, text: 'yaz' }), 400);
+  assert.equal(await post('schedule', { cwd: tmpdir(), name: 'x', trigger, text: '' }), 400);
+  assert.equal(await post('schedule-change', { id: 'aut_1', change: 'explode' }), 400);
+  assert.equal(await post('schedule-change', { id: 'aut_9', change: 'delete' }), 404);
+  assert.deepEqual(calls, []);
+  assert.equal(await post('schedule-change', { id: 'aut_1', change: 'pause' }), 200);
+  assert.deepEqual(calls, [['change', 'aut_1', 'pause']]);
+  assert.deepEqual((await call('GET', '/api/state')).body.schedules, [{ id: 'aut_1' }]);
+  source.schedules = async () => { throw new Error('kapalı'); };
+  assert.equal(await post('schedule', { id: 'a', name: 'x', trigger, text: 'yaz' }), 200); // drops the kept list
+  const state = await call('GET', '/api/state');
+  assert.equal(state.body.schedules, null);
+  assert.equal(state.body.sessions.length, 2);
+});
+
+test('the last prompt is read for a listed session', async (t) => {
+  const { call } = await panel(t);
+  assert.deepEqual((await call('GET', '/api/last-prompt?id=a')).body, { prompt: { text: 'son a', at: 1 } });
+  assert.equal((await call('GET', '/api/last-prompt?id=none')).status, 404);
+});
+
+test('form fields become triggers, and triggers become words', () => {
+  const words = (fields) => describeTrigger(buildTrigger(fields, 'Europe/Istanbul').trigger);
+  assert.deepEqual(buildTrigger({ kind: 'weekdays', time: '09:05' }, 'Europe/Istanbul').trigger, { type: 'cron', cron: '5 9 * * 1-5', tz: 'Europe/Istanbul' });
+  assert.equal(words({ kind: 'daily', time: '18:30' }), 'Her gün 18:30');
+  assert.equal(words({ kind: 'weekdays', time: '09:05' }), 'Hafta içi 09:05');
+  assert.equal(words({ kind: 'weekly', time: '08:00', day: '0' }), 'Her Pazar 08:00');
+  assert.equal(words({ kind: 'every', every: '1', unit: 'hours' }), 'Saatte bir');
+  assert.equal(words({ kind: 'every', every: '15', unit: 'minutes' }), '15 dakikada bir');
+  assert.equal(words({ kind: 'cron', cron: ' */5 * * * * ' }), 'Cron: */5 * * * *');
+  assert.equal(words({ kind: 'at', at: '2027-01-05T09:00' }), 'Bir kez');
+  for (const bad of [{ kind: 'at' }, { kind: 'daily', time: '' }, { kind: 'every', every: '0' }, { kind: 'cron', cron: ' ' }]) assert.ok(buildTrigger(bad).error);
+});
+
+test('a schedule belongs to the project of its session, or else of its folder', () => {
+  const projects = groupProjects([{ id: 'a', cwd: 'C:\\x\\sub' }, { id: 'b', cwd: 'C:\\y' }], ['C:\\x']);
+  const name = (schedule) => projectOfSchedule(projects, schedule)?.name;
+  assert.equal(name({ sessionID: 'b', cwd: 'C:\\x' }), 'y');
+  assert.equal(name({ sessionID: null, cwd: 'C:/X/sub/deep' }), 'x');
+  assert.equal(name({ sessionID: null, cwd: 'C:\\xy' }), undefined);
 });

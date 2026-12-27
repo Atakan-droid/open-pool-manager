@@ -198,11 +198,12 @@ export class Universe {
   #visible = '';
 
   /** Throws when the browser has no WebGL; the page then works with its list alone. */
-  constructor(canvas, labels, { onSession, onProject }) {
+  constructor(canvas, labels, { onSession, onProject, onHover = () => {} }) {
     this.canvas = canvas;
     this.labels = labels;
     this.onSession = onSession;
     this.onProject = onProject;
+    this.onHover = onHover;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
     this.renderer.setClearColor('#05090d');
@@ -313,6 +314,8 @@ export class Universe {
       angle: (seed % 6283) / 1000, orbit: 0, height: 0, size: 0.5, grow: 0.001, speed: 0.1, status: null, moon: false, parent: null, badge,
     };
     body.label.addEventListener('click', () => this.onSession(session.id));
+    body.label.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') this.#hover(session.id, e); });
+    body.label.addEventListener('pointerleave', () => this.#hover(null));
     this.#bodies.set(session.id, body);
     return body;
   }
@@ -326,7 +329,7 @@ export class Universe {
     body.texture.dispose();
     body.label.remove();
     this.#bodies.delete(body.id);
-    if (this.#hovered === body.id) this.#hovered = null;
+    if (this.#hovered === body.id) this.#hover(null);
   }
 
   /** `filter` is a set of project ids; an empty set shows every project. */
@@ -526,6 +529,13 @@ export class Universe {
 
   /* Fare */
 
+  /** Tells the page which planet the mouse is on, once per change. */
+  #hover(id, event = null) {
+    if (this.#hovered === id) return;
+    this.#hovered = id;
+    this.onHover(id, event && { x: event.clientX, y: event.clientY });
+  }
+
   #pointer() {
     const ray = new THREE.Raycaster();
     const point = new THREE.Vector2();
@@ -540,14 +550,14 @@ export class Universe {
       return (hits.find((x) => x.object.userData.session) || hits[0])?.object.userData || null;
     };
     let down = null;
-    this.canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+    this.canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; this.#hover(null); });
     this.canvas.addEventListener('pointermove', (e) => {
       if (e.buttons) return;
       const found = pick(e);
-      this.#hovered = found?.session || null;
+      this.#hover(found?.session || null, e);
       this.canvas.classList.toggle('over', Boolean(found));
     });
-    this.canvas.addEventListener('pointerleave', () => { this.#hovered = null; });
+    this.canvas.addEventListener('pointerleave', () => this.#hover(null));
     this.canvas.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
       const found = pick(e);

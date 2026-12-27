@@ -2,6 +2,7 @@
 import { folderName, groupProjects, projectId, sessionNeedsAlert } from '/projects.js';
 import { buildAnswer, visibleFields } from '/forms.js';
 import { news } from '/notices.js';
+import { DAYS, buildTrigger, describeTrigger, projectOfSchedule } from '/schedules.js';
 import { Universe } from '/universe.js';
 
 const $ = (id) => document.getElementById(id);
@@ -64,6 +65,7 @@ let hidden = [];
 let projectEdits = 0;
 
 let sessions = [];
+let schedules = []; // null when OpenCode could not list them
 let previous = null;
 
 let writing = null; // the text the selected session is writing right now
@@ -77,6 +79,7 @@ let messagesAt = 0;
 let listSignature = '';
 let projectSignature = '';
 let detailSignature = '';
+let scheduleSignature = '';
 const drafts = new Map();
 const pinned = new Set(store.read('panel-pinned-sessions', []));
 const readAlerts = new Set(store.read('panel-read-alerts', []));
@@ -165,7 +168,7 @@ $('panel-size-reset').addEventListener('click', () => {
   applyPanelSizes();
 });
 try {
-  universe = new Universe($('space'), $('labels'), { onSession: select, onProject: toggleProject });
+  universe = new Universe($('space'), $('labels'), { onSession: select, onProject: toggleProject, onHover });
 } catch (error) {
   console.error(error);
   document.querySelector('.hud').hidden = true;
@@ -383,6 +386,170 @@ async function removeProject(project) {
   toast(`${project.label} panelden kaldırıldı. Oturumları silinmedi.`);
 }
 
+/* Gezegen özeti */
+
+const card = { id: null, point: null, timer: 0 };
+const lastPrompts = new Map(); // session id -> its last prompt and the session's age when it was read
+
+function onHover(id, point) {
+  clearTimeout(card.timer);
+  if (id && id === card.id) return;
+  // The delays let the mouse cross planets without flicker, and travel from a planet to its card.
+  card.timer = id ? setTimeout(() => showCard(id, point), 140) : setTimeout(hideCard, 300);
+}
+
+function hideCard() {
+  clearTimeout(card.timer);
+  card.id = null;
+  $('planet-card').hidden = true;
+}
+$('planet-card').addEventListener('pointerenter', () => clearTimeout(card.timer));
+$('planet-card').addEventListener('pointerleave', () => onHover(null));
+
+function showCard(id, point) {
+  Object.assign(card, { id, point });
+  renderCard();
+}
+
+async function readPrompt(s) {
+  if (lastPrompts.get(s.id)?.at === s.updatedAt) return;
+  lastPrompts.set(s.id, { ...lastPrompts.get(s.id), at: s.updatedAt });
+  try {
+    const { prompt } = await request(`/api/last-prompt?id=${encodeURIComponent(s.id)}`);
+    lastPrompts.set(s.id, { at: s.updatedAt, prompt });
+  } catch (error) {
+    lastPrompts.set(s.id, { error: error.message }); // no age, so the next look tries again
+  }
+  if (card.id === s.id) renderCard(false);
+}
+
+const ago = (ms) => span(Date.now() - ms).replace(/^(?!şimdi)(.*)$/, '$1 önce');
+
+function renderCard(read = true) {
+  const s = sessions.find((x) => x.id === card.id);
+  const project = s && projectOf(s.id);
+  if (!project) return hideCard();
+  if (read) readPrompt(s);
+  const { prompt, error } = lastPrompts.get(s.id) || {};
+  const doing = s.approvals[0] ? `İzin istiyor: ${s.approvals[0].text}` : s.activity;
+  const next = (schedules || []).filter((x) => x.status === 'active' && x.nextAt && projectOfSchedule(projects, x) === project).sort((a, b) => a.nextAt - b.nextAt)[0];
+  const node = $('planet-card');
+  node.replaceChildren(
+    el('div', {},
+      el('b', { class: 'card-title' }, sessionMeta[s.id]?.title || s.title),
+      el('span', { class: `status ${s.status}` }, icon(statusIcon(s)), `${STATUS[s.status]}, ${s.status === 'running' ? timeOf(s).replace('şimdi', 'yeni başladı') : ago(s.updatedAt)}`)),
+    el('dl', {},
+      el('dt', {}, s.parentID ? 'Verilen görev' : 'Son komutunuz', prompt && el('span', {}, ago(prompt.at))),
+      el('dd', { class: 'clamp' }, prompt ? prompt.text : error || (prompt === null ? 'Henüz komut yok' : 'Okunuyor…')),
+      doing && [el('dt', {}, s.live ? 'Şu an' : 'Son yanıt'), el('dd', { class: 'clamp' }, doing)],
+      next && [el('dt', {}, 'Projede sıradaki iş'), el('dd', {}, `${next.name}, ${when(next.nextAt)}`)]),
+    el('p', { class: 'hint' }, [project.label, s.model, s.tokens && `${compact.format(s.tokens)} token`].filter(Boolean).join(', ')),
+    el('div', { class: 'row' },
+      el('button', { type: 'button', class: 'primary', onclick: () => select(s.id) }, 'Oturumu aç'),
+      el('button', { type: 'button', onclick: () => openSchedule(project, s) }, icon('calendar-clock'), 'İş zamanla')));
+  node.hidden = false;
+  const edge = $('detail').hidden ? innerWidth : $('detail').getBoundingClientRect().left;
+  const { offsetWidth: w, offsetHeight: h } = node;
+  const right = card.point.x + 22;
+  node.style.left = `${Math.max(8, right + w < edge - 8 ? right : card.point.x - w - 22)}px`;
+  node.style.top = `${Math.max(8, Math.min(card.point.y - 30, innerHeight - h - 12))}px`;
+}
+
+/* Zamanlanmış işler */
+
+function scheduleState(s) {
+  if (s.running) return 'Şimdi çalışıyor';
+  if (s.status === 'paused') return 'Duraklatıldı';
+  const last = s.lastAt ? `${s.outcome === 'failed' ? 'başarısız oldu' : 'çalıştı'}: ${when(s.lastAt)}` : '';
+  if (s.status === 'done') return last ? `Tamamlandı, ${last}` : 'Tamamlandı';
+  return [s.nextAt && `Sonraki: ${when(s.nextAt)}`, s.outcome === 'failed' && 'son çalışma başarısız'].filter(Boolean).join(', ');
+}
+
+function renderSchedules() {
+  const rows = (schedules || []).map((s) => ({ ...s, project: projectOfSchedule(projects, s) }))
+    .filter((s) => !filter.size || filter.has(s.project?.id))
+    .sort((a, b) => (a.status !== 'active') - (b.status !== 'active') || (a.nextAt || 0) - (b.nextAt || 0));
+  const signature = JSON.stringify([schedules === null, rows.map((s) => [s.id, s.name, s.status, s.running, s.nextAt, s.lastAt, s.outcome, s.project?.label]), [...filter], new Date().toDateString()]);
+  if (signature === scheduleSignature) return;
+  scheduleSignature = signature;
+  const button = (s, change, label, name) => el('button', { type: 'button', class: 'icon-only', title: label, 'aria-label': `${label}: ${s.name}`, onclick: () => changeSchedule(s, change) }, icon(name));
+  $('schedule-list').replaceChildren(...rows.map((s) => el('div', { class: `schedule${s.status === 'active' ? '' : ' off'}` },
+    el('button', { type: 'button', class: 'project-task', title: s.text, disabled: !sessions.some((x) => x.id === s.sessionID), onclick: () => select(s.sessionID) },
+      el('span', { class: 'task-status' }, icon('calendar-clock')),
+      el('span', {}, el('b', {}, s.name),
+        el('small', {}, [!filter.size && (s.project?.label || folderName(s.cwd)), describeTrigger(s.trigger)].filter(Boolean).join(', ')),
+        el('small', {}, scheduleState(s)))),
+    el('div', { class: 'schedule-actions' },
+      s.status !== 'done' && button(s, 'run', 'Şimdi çalıştır', 'rocket'),
+      s.status === 'active' && button(s, 'pause', 'Duraklat', 'pause'),
+      s.status === 'paused' && button(s, 'resume', 'Sürdür', 'play'),
+      button(s, 'delete', 'Sil', 'trash-2')))),
+  ...(rows.length ? [] : [el('p', { class: 'hint' }, schedules === null ? 'Zamanlanmış işler okunamadı.' : filter.size ? 'Bu projede zamanlanmış iş yok.' : 'Zamanlanmış iş yok.')]));
+}
+
+async function changeSchedule(s, change) {
+  if (change === 'delete' && !await ask('Zamanlanmış iş silinsin mi?', `“${s.name}” bir daha çalışmaz. Oturumu ve konuşması kalır.`, 'İşi sil')) return;
+  act('schedule-change', { id: s.id, change }, { run: 'İş başlatıldı', pause: 'İş duraklatıldı', resume: 'İş sürdürülüyor', delete: 'Zamanlanmış iş silindi' }[change]);
+}
+
+const NEW_SESSION = '';
+function fillTargets(session = null) {
+  const project = projects.find((p) => p.id === $('s-project').value);
+  const roots = (project?.sessions || []).filter((s) => !s.parentID && s !== session).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
+  $('s-target').replaceChildren(el('option', { value: NEW_SESSION }, 'Bu iş için yeni oturum'),
+    ...[session, ...roots].filter(Boolean).map((s) => el('option', { value: s.id }, s === session ? `Seçtiğiniz oturum: ${s.title}` : s.title)));
+  $('s-model-row').hidden = false;
+}
+function showWhen() {
+  for (const node of document.querySelectorAll('[data-when]')) node.hidden = !node.dataset.when.split(' ').includes($('s-kind').value);
+}
+const localTime = (date) => new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+/** `session` is offered as a target; a new session in the project stays the first choice. */
+async function openSchedule(project = null, session = null) {
+  if (!projects.length) return toast('Önce bir proje ekleyin', true);
+  hideCard();
+  const chosen = project || (filter.size === 1 ? projects.find((p) => filter.has(p.id)) : null) || projectOf(selected) || projects[0];
+  $('s-project').replaceChildren(...projects.map((p) => el('option', { value: p.id, selected: p === chosen }, p.label)));
+  fillTargets(session);
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(9, 0, 0, 0);
+  $('s-at').value = localTime(tomorrow);
+  $('s-error').hidden = true;
+  showWhen();
+  $('schedule-dialog').showModal();
+  $('s-name').focus();
+  if (!models.length) {
+    try { models = await request('/api/models'); } catch (error) { return toast(error.message, true); }
+  }
+  $('s-models').replaceChildren(...models.map((m) => el('option', { value: `${m.provider}/${m.id}` }, m.name)));
+}
+$('s-day').append(...[1, 2, 3, 4, 5, 6, 0].map((d) => el('option', { value: d }, DAYS[d])));
+$('s-kind').addEventListener('change', showWhen);
+$('s-project').addEventListener('change', () => fillTargets());
+$('s-target').addEventListener('change', () => { $('s-model-row').hidden = $('s-target').value !== NEW_SESSION; });
+$('schedule-new').addEventListener('click', () => openSchedule());
+$('schedule-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitting(event.target, $('s-error'), async () => {
+    const { trigger, error } = buildTrigger({
+      kind: $('s-kind').value, at: $('s-at').value, time: $('s-time').value, day: $('s-day').value,
+      every: $('s-every').value, unit: $('s-unit').value, cron: $('s-cron').value,
+    }, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (error) throw new Error(error);
+    const id = $('s-target').value;
+    const [, provider, model] = (!id && $('s-model').value.trim().match(/^([^/]+)\/(.+)$/)) || [];
+    if (!id && $('s-model').value.trim() && !model) throw new Error('Modeli “sağlayıcı/model” biçiminde yazın');
+    const cwd = projects.find((p) => p.id === $('s-project').value)?.cwd;
+    const { schedule } = await request('/api/schedule', { id: id || undefined, cwd, name: $('s-name').value, trigger, text: $('s-text').value, provider, model });
+    $('s-name').value = '';
+    $('s-text').value = '';
+    toast(schedule.nextAt ? `Zamanlandı. İlk çalışma: ${when(schedule.nextAt)}` : 'İş zamanlandı');
+    refresh();
+  });
+});
+
 /* Oturum listesi */
 
 function visible() {
@@ -422,14 +589,14 @@ function renderList() {
     providerSelect.replaceChildren(el('option', { value: '' }, 'Tüm sağlayıcılar'), ...providers.map((name) => el('option', { value: name }, name)));
   }
   const rows = visible().sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || b.updatedAt - a.updatedAt);
-  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded, projects.length, $('search').value, $('filter-status').value, $('filter-provider').value, $('filter-kind').value]);
+  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded, projects.length, $('search').value, $('filter-status').value, $('filter-provider').value, $('filter-kind').value, store.read('panel-previous-query', '')]);
   if (signature === listSignature) return;
   listSignature = signature;
   const focused = document.activeElement?.dataset?.id;
   const { waiting, running, fresh, rest } = groups(rows);
   const roots = (list) => list.filter((t) => !t.depth).length;
   const seeAll = el('button', { type: 'button', class: 'link', onclick: () => markViewed(fresh.map((t) => t.s)) }, 'Tümünü gördüm');
-  const section = (title, list, extra) => (list.length ? [el('h3', {}, `${title} (${roots(list)})`, extra), ...list.map(({ s, depth }) => el('button', {
+  const section = (title, list, extra) => (list.length ? [title ? el('h3', {}, `${title} (${roots(list)})`, extra) : null, ...list.map(({ s, depth }) => el('button', {
     type: 'button', class: `item ${s.status}${depth ? ' child' : ''}`, 'data-id': s.id, 'aria-current': String(s.id === selected), onclick: () => select(s.id),
   },
   el('span', { class: 'orb', title: STATUS[s.status] }, icon(statusIcon(s))),
@@ -438,7 +605,16 @@ function renderList() {
     el('span', { class: 'meta' }, [s.project, s.agent, s.model].filter(Boolean).join(', ')),
     s.live && s.activity && el('span', { class: 'doing' }, s.activity)),
   el('span', { class: 'time' }, timeOf(s))))] : []);
-  const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Yeni bitti', fresh, seeAll), ...section('Önceki oturumlar', rest)];
+  const previousQuery = store.read('panel-previous-query', '');
+  const previousFiltered = rest.filter(({ s }) => {
+    const text = [s.title, s.project, s.model, s.provider, s.agent, s.activity].join(' ').toLocaleLowerCase('tr');
+    return !previousQuery.trim() || previousQuery.toLocaleLowerCase('tr').split(/\s+/).every((word) => text.includes(word));
+  });
+  const previousRows = rest.length ? [el('details', { class: 'previous-sessions', open: store.read('panel-previous-open', false), ontoggle: (event) => store.write('panel-previous-open', event.currentTarget.open) },
+    el('summary', {}, el('span', {}, 'Önceki oturumlar'), el('b', {}, String(roots(previousFiltered)))),
+    el('div', { class: 'previous-session-tools' }, el('input', { type: 'search', value: previousQuery, placeholder: 'Önceki oturum ara', 'aria-label': 'Önceki oturum ara', oninput: (event) => { store.write('panel-previous-query', event.currentTarget.value); listSignature = ''; renderList(); } })),
+    el('div', { class: 'previous-sessions-list' }, ...section('', previousFiltered)))] : [];
+  const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Yeni bitti', fresh, seeAll), ...previousRows];
   $('list').replaceChildren(...(nodes.length ? nodes : [el('p', { class: 'empty' },
     !loaded ? 'Oturumlar yükleniyor…' : !projects.length ? 'Evren boş. İzlemek istediğiniz projenin klasörünü ekleyin.' : $('search').value ? 'Aramanıza uyan oturum yok.' : 'Bu projede henüz oturum yok. “Yeni oturum” ile başlatabilirsiniz.',
     loaded && !projects.length && el('div', {}, el('button', { type: 'button', onclick: () => $('add').click() }, icon('folder-plus'), 'Proje ekle')))]));
@@ -452,6 +628,7 @@ function renderList() {
 const current = () => sessions.find((s) => s.id === selected);
 
 async function select(id) {
+  hideCard();
   if (selected === id) return;
   selected = id;
   readAlerts.add(id);
@@ -663,6 +840,7 @@ function renderDetail() {
         fact('coins', s.cost ? `$${s.cost.toFixed(s.cost < 1 ? 3 : 2)}` : null, 'Maliyet')),
       el('div', { class: 'row' },
         el('button', { type: 'button', onclick: () => act('terminal', { id: s.id }, 'Terminal açıldı') }, icon('terminal'), 'Terminalde aç'),
+        el('button', { type: 'button', onclick: () => openSchedule(projectOf(s.id), s) }, icon('calendar-clock'), 'İş zamanla'),
         s.status === 'failed' && el('button', { type: 'button', class: 'danger', onclick: () => retrySession(s) }, icon('refresh-cw'), 'Tekrar dene'),
         s.status === 'failed' && el('button', { type: 'button', onclick: () => openSessionModel(s, true) }, icon('sparkles'), 'Fallback model'),
         s.live && el('button', { type: 'button', class: 'danger', onclick: () => stop(s) }, icon('square'), 'Durdur'))),
@@ -969,6 +1147,7 @@ $('filter-provider').addEventListener('change', renderList);
 $('filter-kind').addEventListener('change', renderList);
 $('fit').addEventListener('click', () => { if (selected) close(); else universe?.fit(); });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && card.id) return hideCard();
   if (e.key === 'Escape' && selected && !document.querySelector('dialog[open]')) close();
 });
 
@@ -1239,6 +1418,8 @@ function render() {
   renderList();
   renderDetail();
   renderSummary();
+  renderSchedules();
+  if (card.id) renderCard();
   universe?.update(projects, filter);
 }
 
@@ -1255,6 +1436,7 @@ async function refresh() {
     const edits = projectEdits;
     const state = await request('/api/state');
     sessions = state.sessions;
+    schedules = state.schedules;
     if (edits === projectEdits) ({ added, hidden } = state.projects);
     loaded = true;
     refresh.failed = false;
