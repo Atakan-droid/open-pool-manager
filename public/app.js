@@ -78,6 +78,7 @@ let projectSignature = '';
 let detailSignature = '';
 const drafts = new Map();
 const pinned = new Set(store.read('panel-pinned-sessions', []));
+const limitHealth = store.read('panel-limit-health', {});
 const fallbackModels = store.read('panel-fallback-models', {});
 const templates = store.read('panel-session-templates', []);
 const sessionModels = new Map();
@@ -844,14 +845,27 @@ document.addEventListener('keydown', (e) => {
 /* MCP bağlantıları */
 
 let mcpRows = [];
+const mcpHealth = store.read('panel-mcp-health', {});
 function renderMcp() {
+  for (const mcp of mcpRows) {
+    const health = mcpHealth[mcp.name] || { failures: 0 };
+    if (mcp.status === 'connected') {
+      health.lastSuccess = Date.now();
+      health.failures = 0;
+    } else if (mcp.status === 'failed') {
+      health.failures = (health.failures || 0) + 1;
+      health.lastFailure = Date.now();
+    }
+    mcpHealth[mcp.name] = health;
+  }
+  store.write('panel-mcp-health', mcpHealth);
   const connected = mcpRows.filter((m) => m.status === 'connected').length;
   const failed = mcpRows.filter((m) => m.status === 'failed').length;
   $('connections-count').textContent = `${connected}/${mcpRows.length} bağlı`;
   $('connections').dataset.state = failed ? 'failed' : connected ? 'connected' : 'idle';
   $('connections-popover').replaceChildren(...mcpRows.map((m) => el('div', { class: `mcp-row ${m.status}` },
     el('span', { class: 'mcp-dot' }),
-    el('div', {}, el('b', {}, m.name), m.error && el('small', { title: m.error }, m.error)),
+    el('div', {}, el('b', {}, m.name), el('small', { title: m.error || '' }, [m.error, mcpHealth[m.name]?.failures ? `${mcpHealth[m.name].failures} ardışık hata` : null, mcpHealth[m.name]?.lastSuccess ? `Son başarılı: ${span(Date.now() - mcpHealth[m.name].lastSuccess)} önce` : null].filter(Boolean).join(' · '))),
     el('div', { class: 'mcp-actions' },
       el('span', { class: 'mcp-state' }, m.status === 'connected' ? 'Bağlı' : m.status === 'failed' ? 'Hatalı' : m.status === 'disabled' ? 'Kapalı' : m.status),
       m.status === 'failed' && el('button', { type: 'button', class: 'link', onclick: () => openMcpConfig() }, 'Config’i aç')))),
@@ -936,6 +950,21 @@ const amount = (m) => `%${Math.round(m.left)}`;
 
 function renderLimits(list) {
   $('limits').hidden = !list.length;
+  for (const provider of list) {
+    const left = provider.meters.length ? Math.min(...provider.meters.map((m) => m.left)) : null;
+    if (left == null) continue;
+    const previous = limitHealth[provider.id];
+    if (previous != null && previous > 10 && left <= 10) {
+      toast(`${provider.name} limitine yaklaşılıyor: %${Math.round(left)} kaldı`, true);
+      if (notifying()) new Notification(`Limit uyarısı: ${provider.name}`, { body: `%${Math.round(left)} kaldı. Alternatif model seçilebilir.` });
+    }
+    if (previous != null && previous <= 10 && left > 10) {
+      toast(`${provider.name} limiti yenilendi: %${Math.round(left)}`);
+      if (notifying()) new Notification(`Limit yenilendi: ${provider.name}`, { body: `%${Math.round(left)} kullanım hakkı tekrar erişilebilir.` });
+    }
+    limitHealth[provider.id] = left;
+  }
+  store.write('panel-limit-health', limitHealth);
   const tightest = list.flatMap((p) => p.meters.map((m) => ({ ...m, name: p.name }))).sort((a, b) => a.left - b.left)[0];
   $('limits-short').textContent = tightest ? `En az: ${tightest.name} ${amount(tightest)}` : '';
   $('limits-header').textContent = tightest ? `${tightest.name} ${amount(tightest)}` : 'Haklar';
@@ -951,6 +980,10 @@ function renderLimits(list) {
       : p.loading && !p.meters.length ? el('p', {}, 'Soruluyor, bir dakika sürebilir…')
         : !p.meters.length && el('p', {}, 'Sınır bilgisi yok'),
     p.at && Date.now() - p.at > 15 * 60000 && el('p', {}, `${span(Date.now() - p.at)} önceki değer`))),
+  tightest && tightest.left <= 10 && (() => {
+    const target = current() || sessions.find((s) => s.status === 'running' || s.status === 'waiting');
+    return target ? el('button', { type: 'button', class: 'primary limit-fallback', onclick: () => openSessionModel(target) }, icon('sparkles'), 'Alternatif model seç') : el('p', { class: 'hint' }, 'Alternatif model için önce bir oturum seçin');
+  })(),
   silent.length > 0 && el('p', { class: 'hint' }, `${silent.join(' ve ')} kalan hak bilgisi vermiyor.`),
   el('button', { type: 'button', class: 'link', onclick: () => loadLimits(true) }, 'Yenile'));
 }

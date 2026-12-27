@@ -9,7 +9,7 @@ import { createApp } from '../server/app.mjs';
 import { describeInput } from '../server/util.mjs';
 import { claudeMeters, codexMeters, copilotMeters, createLimits, openrouterMeters } from '../server/limits.mjs';
 import { news } from '../public/notices.js';
-import { panelStatus, restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
+import { panelStatus, promptBody, restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
 import { buildAnswer, visibleFields } from '../public/forms.js';
 import { groupProjects } from '../public/projects.js';
 
@@ -117,6 +117,13 @@ test('live events reach the page, and the subscription ends with it', async (t) 
   await until(() => source.emit === null);
   assert.equal((await call('POST', '/api/viewed', { body: { ids: ['a', 'idle'] } })).status, 200);
   assert.deepEqual(calls, [['view', 'idle']]);
+});
+
+test('prompt bodies include session model overrides', () => {
+  assert.deepEqual(promptBody('kodla', { provider: 'github-copilot', id: 'gpt-5.2-codex' }), {
+    text: 'kodla', delivery: 'steer', model: { providerID: 'github-copilot', id: 'gpt-5.2-codex' },
+  });
+  assert.deepEqual(promptBody('kodla', null), { text: 'kodla', delivery: 'steer' });
 });
 
 test('session status follows active and waiting signals first', () => {

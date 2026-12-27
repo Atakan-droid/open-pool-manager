@@ -175,6 +175,14 @@ const mcp = cached(10000, async () => {
   }));
 });
 
+export function promptBody(text, model) {
+  return {
+    text,
+    delivery: 'steer',
+    ...(model?.provider && model?.id ? { model: { providerID: model.provider, id: model.id } } : {}),
+  };
+}
+
 export const opencode = {
   models,
   mcp,
@@ -220,11 +228,7 @@ export const opencode = {
 
   messages: (session) => readMessages(session.id, 60),
 
-  prompt: (session, text, model) => api('POST', `${at(session.id)}/prompt`, {
-    text,
-    delivery: 'steer',
-    ...(model?.provider && model?.id ? { model: { providerID: model.provider, id: model.id } } : {}),
-  }),
+  prompt: (session, text, model) => api('POST', `${at(session.id)}/prompt`, promptBody(text, model)),
 
   async stop(session) {
     const { interrupted } = await api('POST', `${at(session.id)}/interrupt`);

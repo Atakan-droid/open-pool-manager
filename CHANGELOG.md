@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0 — 2026-12-27
+
+### Added
+
+- MCP health geçmişi ve ardışık hata sayısı
+- Sağlayıcı limit alt eşik bildirimleri
+- Limit yenilenme bildirimleri
+- Limit düşükken alternatif model seçici
+- Prompt body içinde oturum model override desteği
+
 ## 0.8.0 — 2026-12-27
 
 ### Added
