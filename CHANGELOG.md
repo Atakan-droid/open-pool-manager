@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 — 2026-12-27
+
+### Added
+
+- Oturum sabitleme ve sabit oturumları üstte gösterme
+- Oturum geçmişini Markdown/JSON olarak indirme
+- Yeni oturum şablonları kaydetme ve uygulama
+- Yeni oturum formunda template adı ve seçimi
+- MCP yeniden yükleme loading state
+- Oturum durumları için birleşik status helper
+- Model prompt override birim testleri
+
+### Improved
+
+- Session status waiting/running ayrımı
+- Export hata yönetimi
+- Template ve model UI akışı
+
 ## 0.4.0 — 2026-12-27
 
 ### Added

@@ -9,7 +9,7 @@ import { createApp } from '../server/app.mjs';
 import { describeInput } from '../server/util.mjs';
 import { claudeMeters, codexMeters, copilotMeters, createLimits, openrouterMeters } from '../server/limits.mjs';
 import { news } from '../public/notices.js';
-import { restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
+import { panelStatus, restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
 import { buildAnswer, visibleFields } from '../public/forms.js';
 import { groupProjects } from '../public/projects.js';
 
@@ -27,7 +27,7 @@ async function panel(t) {
     messages: async (s) => [{ id: s.id }],
     view: async (s) => { calls.push(['view', s.id]); },
     subscribe: (onEvent, signal) => { source.emit = onEvent; signal.addEventListener('abort', () => { source.emit = null; }); },
-    prompt: async (s, text) => { calls.push(['prompt', s.id, text]); },
+    prompt: async (s, text, model) => { calls.push(['prompt', s.id, text, model]); },
     stop: async (s) => { calls.push(['stop', s.id]); },
     approve: async (s, id, allow) => { calls.push(['approve', s.id, id, allow]); },
     answer: async (s, id, answer) => { calls.push(['answer', s.id, id, answer]); },
@@ -71,13 +71,20 @@ test('commands reach the chosen session', async (t) => {
   assert.equal(await post('stop', { id: 'a' }), 200);
   assert.equal(await post('approve', { id: 'a', request: '7', allow: false }), 200);
   assert.equal(await post('terminal', { id: 'a' }), 200);
-  assert.deepEqual(calls, [['prompt', 'a', 'selam'], ['stop', 'a'], ['approve', 'a', '7', false], ['terminal', ['prog', 'a'], tmpdir()]]);
+  assert.deepEqual(calls, [['prompt', 'a', 'selam', null], ['stop', 'a'], ['approve', 'a', '7', false], ['terminal', ['prog', 'a'], tmpdir()]]);
   calls.length = 0;
   assert.equal(await post('stop', { id: 'idle' }), 409);
   assert.equal(await post('stop', { id: 'none' }), 404);
   assert.equal(await post('prompt', { id: 'a', text: '  ' }), 400);
   assert.equal(await post('approve', { id: 'a', request: '7' }), 400);
   assert.deepEqual(calls, []);
+});
+
+test('model overrides reach the prompt call', async (t) => {
+  const { call, calls } = await panel(t);
+  const result = await call('POST', '/api/prompt', { body: { id: 'a', text: 'codex kullan', provider: 'github-copilot', model: 'gpt-5.2-codex' } });
+  assert.equal(result.status, 200);
+  assert.deepEqual(calls, [['prompt', 'a', 'codex kullan', { provider: 'github-copilot', id: 'gpt-5.2-codex' }]]);
 });
 
 test('live events reach the page, and the subscription ends with it', async (t) => {
@@ -110,6 +117,14 @@ test('live events reach the page, and the subscription ends with it', async (t) 
   await until(() => source.emit === null);
   assert.equal((await call('POST', '/api/viewed', { body: { ids: ['a', 'idle'] } })).status, 200);
   assert.deepEqual(calls, [['view', 'idle']]);
+});
+
+test('session status follows active and waiting signals first', () => {
+  const session = { parentID: null, outcome: 'succeeded', time: { idle: Date.now() - 1000, viewed: Date.now() - 5000 } };
+  assert.equal(panelStatus({ active: true, approvalCount: 0, formCount: 0, session }), 'running');
+  assert.equal(panelStatus({ active: true, approvalCount: 1, formCount: 0, session }), 'waiting');
+  assert.equal(panelStatus({ active: false, approvalCount: 0, formCount: 1, session }), 'waiting');
+  assert.equal(panelStatus({ active: false, approvalCount: 0, formCount: 0, session }), 'done');
 });
 
 test('completed tool history does not keep a session running', async () => {

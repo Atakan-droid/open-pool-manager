@@ -87,6 +87,23 @@
     </form>
   </dialog>
 
+  <dialog id="export-dialog">
+    <form id="export-form">
+      <h2>Oturumu dışa aktar</h2>
+      <p class="hint">Konuşma geçmişini Markdown veya JSON olarak indirir.</p>
+      <label>Biçim
+        <select id="export-format">
+          <option value="markdown">Markdown</option>
+          <option value="json">JSON</option>
+        </select>
+      </label>
+      <div class="row end">
+        <button type="button" data-close>Vazgeç</button>
+        <button class="primary">İndir</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="model-dialog">
     <form id="model-form">
       <h2>Oturum modeli</h2>
@@ -114,6 +131,14 @@
         <datalist id="folders"></datalist>
       </label>
       <div class="pair">
+        <label>Şablon
+          <select id="c-template"><option value="">Şablon seçilmedi</option></select>
+        </label>
+        <label>Yeni şablon adı
+          <input id="c-template-name" maxlength="80" placeholder="Örn. Kod inceleme">
+        </label>
+      </div>
+      <div class="pair">
         <label>Sağlayıcı
           <select id="c-provider"></select>
         </label>
@@ -128,6 +153,7 @@
       <p id="c-error" class="error" role="alert" hidden></p>
       <div class="row end">
         <button type="button" data-close>Vazgeç</button>
+        <button type="button" id="c-template-save"><svg class="icon"><use href="/icons.svg#plus"/></svg>Şablonu kaydet</button>
         <button class="primary" id="c-submit"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Oturumu başlat</button>
       </div>
     </form>

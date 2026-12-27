@@ -55,6 +55,16 @@ async function subscribe(onEvent, signal) {
 
 const DAY = 86400000;
 
+export function panelStatus({ active, approvalCount = 0, formCount = 0, session }) {
+  if (approvalCount || formCount) return 'waiting';
+  if (active) return 'running';
+  if (session?.outcome === 'failed') return 'failed';
+  if (session?.time?.idle && Date.now() - session.time.idle < DAY) {
+    if (!session.parentID && session.time.idle > (session.time.viewed || 0)) return 'done';
+  }
+  return 'idle';
+}
+
 /** What the panel shows for a session that is not working right now. */
 export function restingStatus(session, now = Date.now()) {
   const { idle, viewed } = session.time;
@@ -145,7 +155,7 @@ async function describe(s, on) {
   return {
     id: s.id, parentID: s.parentID || null, title: s.title || 'Adsız oturum', agent: s.agent, cwd: s.location.directory,
     provider: s.model?.providerID, model: s.model?.id,
-    status: approvals.length || forms.length ? 'waiting' : on ? 'running' : resting.status,
+    status: panelStatus({ active: on, approvalCount: approvals.length, formCount: forms.length, session: s }),
     unseen: !on && resting.unseen, finishedAt: on ? null : s.time.idle || null, outcome: on ? null : s.outcome || null,
     activity: forms.length ? `Soru: ${clip(forms[0].fields[0].description || forms[0].fields[0].title || forms[0].title)}` : activity, action,
     forms: forms.map((f) => ({ id: f.id, title: f.metadata?.kind === 'question' ? '' : f.title, fields: f.fields })),

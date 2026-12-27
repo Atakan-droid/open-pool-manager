@@ -77,6 +77,8 @@ let listSignature = '';
 let projectSignature = '';
 let detailSignature = '';
 const drafts = new Map();
+const pinned = new Set(store.read('panel-pinned-sessions', []));
+const templates = store.read('panel-session-templates', []);
 const sessionModels = new Map();
 const questions = new Map(); // form id -> its node, so polling never clears a half-written answer
 
@@ -308,7 +310,7 @@ function groups(rows) {
 }
 
 function renderList() {
-  const rows = visible();
+  const rows = visible().sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || b.updatedAt - a.updatedAt);
   const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded, projects.length]);
   if (signature === listSignature) return;
   listSignature = signature;
@@ -321,7 +323,7 @@ function renderList() {
   },
   el('span', { class: 'orb', title: STATUS[s.status] }, icon(statusIcon(s))),
   el('span', {},
-    el('span', { class: 'title' }, s.parentID && el('span', { class: 'satellite-tag' }, s.status === 'running' ? (/shell|bash|exec|terminal|process/i.test(s.action || s.activity) ? 'Arka plan · shell' : 'Arka plan · çalışan uydu') : 'Uydu'), ' ', s.title),
+    el('span', { class: 'title' }, pinned.has(s.id) && el('span', { class: 'pinned-tag' }, 'Sabit'), s.parentID && el('span', { class: 'satellite-tag' }, s.status === 'running' ? (/shell|bash|exec|terminal|process/i.test(s.action || s.activity) ? 'Arka plan · shell' : 'Arka plan · çalışan uydu') : 'Uydu'), ' ', s.title),
     el('span', { class: 'meta' }, [s.project, s.agent, s.model].filter(Boolean).join(', ')),
     s.live && s.activity && el('span', { class: 'doing' }, s.activity)),
   el('span', { class: 'time' }, timeOf(s))))] : []);
@@ -511,7 +513,10 @@ function renderDetail() {
     el('div', { class: 'head' },
       el('div', { class: 'top' },
         el('div', {}, el('h2', {}, s.title), el('span', { class: `status ${s.status}` }, icon(statusIcon(s)), STATUS[s.status])),
-        el('button', { type: 'button', class: 'icon-only', title: 'Kapat', 'aria-label': 'Oturum panelini kapat', onclick: close }, icon('x'))),
+        el('div', { class: 'row' },
+          el('button', { type: 'button', class: 'icon-only', title: pinned.has(s.id) ? 'Sabit oturumu kaldır' : 'Oturumu sabitle', 'aria-pressed': String(pinned.has(s.id)), onclick: () => togglePin(s.id) }, icon('sparkles')),
+          el('button', { type: 'button', class: 'icon-only', title: 'Oturumu dışa aktar', onclick: () => openExport(s) }, icon('file-text')),
+          el('button', { type: 'button', class: 'icon-only', title: 'Kapat', 'aria-label': 'Oturum panelini kapat', onclick: close }, icon('x')))),
       el('div', { class: 'model-switcher', 'aria-label': 'Oturum modeli' },
         el('button', { type: 'button', class: 'model-select-button', title: 'Modeli değiştir', onclick: () => openSessionModel(s) }, icon('sparkles'), el('span', {}, (() => { const choice = sessionModels.get(s.id); return choice ? `${choice.provider}/${choice.model}` : ([s.provider, s.model].filter(Boolean).join(' / ') || 'Model seç'); })()))),
       el('div', { class: 'facts' },
@@ -643,8 +648,51 @@ function fillModels() {
   $('c-model').disabled = !$('c-provider').value;
 }
 
+function togglePin(id) {
+  if (pinned.has(id)) pinned.delete(id); else pinned.add(id);
+  store.write('panel-pinned-sessions', [...pinned]);
+  listSignature = '';
+  detailSignature = '';
+  renderList();
+  renderDetail();
+}
+
+function openExport(session) {
+  $('export-dialog').dataset.sessionId = session.id;
+  $('export-dialog').dataset.sessionTitle = session.title;
+  $('export-dialog').showModal();
+}
+
+$('export-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const dialog = $('export-dialog');
+  const id = dialog.dataset.sessionId;
+  const title = dialog.dataset.sessionTitle || 'oturum';
+  const format = $('export-format').value;
+  let data;
+  try { data = await request(`/api/messages?id=${encodeURIComponent(id)}`); }
+  catch (error) { toast(error.message, true); return; }
+  const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').slice(0, 80);
+  let content;
+  let mime;
+  if (format === 'json') {
+    content = JSON.stringify({ session: id, title, messages: data.messages }, null, 2);
+    mime = 'application/json';
+  } else {
+    content = `# ${title}\n\n` + data.messages.map((m) => m.role === 'tool' ? `## ${m.name || 'Araç'}\n\n${m.text || m.summary || ''}` : `## ${m.role === 'user' ? 'Kullanıcı' : 'Ajan'}\n\n${m.text || ''}`).join('\n\n');
+    mime = 'text/markdown';
+  }
+  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const link = el('a', { href: url, download: `${safeTitle}.${format === 'json' ? 'json' : 'md'}` });
+  link.click();
+  URL.revokeObjectURL(url);
+  dialog.close();
+});
+
 async function openCreate(cwd) {
   $('c-error').hidden = true;
+  $('c-template').replaceChildren(el('option', { value: '' }, 'Şablon seçilmedi'), ...templates.map((template, i) => el('option', { value: String(i) }, template.name)));
   const only = filter.size === 1 ? projects.find((p) => filter.has(p.id)) : null;
   $('c-cwd').value = cwd || current()?.cwd || only?.cwd || $('c-cwd').value;
   $('folders').replaceChildren(...projects.map((p) => el('option', { value: p.cwd })));
@@ -656,6 +704,16 @@ async function openCreate(cwd) {
   const providers = [...new Set(models.map((m) => m.provider))].sort((a, b) => (b === 'openrouter') - (a === 'openrouter') || a.localeCompare(b));
   $('c-provider').append(...providers.map((p) => el('option', { value: p }, p)));
 }
+
+$('c-template').addEventListener('change', () => {
+  const template = templates[Number($('c-template').value)];
+  if (!template) return;
+  $('c-cwd').value = template.cwd || $('c-cwd').value;
+  $('c-provider').value = template.provider || '';
+  fillModels();
+  $('c-model').value = template.model || '';
+  $('c-text').value = template.text || '';
+});
 
 $('new').addEventListener('click', () => openCreate());
 $('model-form').addEventListener('submit', async (event) => {
@@ -671,6 +729,21 @@ $('model-form').addEventListener('submit', async (event) => {
     detailSignature = '';
     renderDetail();
   } catch (error) { toast(error.message, true); }
+});
+
+$('c-template-save').addEventListener('click', () => {
+  const name = $('c-template-name').value;
+  if (!name?.trim()) {
+    $('c-template-name').focus();
+    toast('Şablon adı yazın', true);
+    return;
+  }
+  templates.push({ name: name.trim(), cwd: $('c-cwd').value.trim(), provider: $('c-provider').value, model: $('c-model').value.trim(), text: $('c-text').value });
+  store.write('panel-session-templates', templates);
+  $('c-template').replaceChildren(el('option', { value: '' }, 'Şablon seçilmedi'), ...templates.map((template, i) => el('option', { value: String(i) }, template.name)));
+  $('c-template').value = String(templates.length - 1);
+  $('c-template-name').value = '';
+  toast('Oturum şablonu kaydedildi');
 });
 
 $('c-provider').addEventListener('change', fillModels);
@@ -713,8 +786,10 @@ function renderMcp() {
     el('button', { type: 'button', class: 'link mcp-refresh', onclick: () => loadMcp() }, icon('refresh-cw'), 'Durumları yenile'));
 }
 async function loadMcp() {
+  $('connections').disabled = true;
   try { mcpRows = await request('/api/mcp'); renderMcp(); }
   catch (error) { $('connections-count').textContent = 'MCP okunamadı'; $('connections').dataset.state = 'failed'; }
+  finally { $('connections').disabled = false; }
 }
 async function openMcpConfig() {
   try {
