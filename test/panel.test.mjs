@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createApp } from '../server/app.mjs';
 import { describeInput } from '../server/util.mjs';
 import { toMessages, lastActivity } from '../server/opencode.mjs';
+import { buildAnswer, visibleFields } from '../public/forms.js';
 import { groupProjects } from '../public/projects.js';
 
 const TOKEN = 't'.repeat(64);
@@ -24,6 +25,8 @@ async function panel(t) {
     prompt: async (s, text) => { calls.push(['prompt', s.id, text]); },
     stop: async (s) => { calls.push(['stop', s.id]); },
     approve: async (s, id, allow) => { calls.push(['approve', s.id, id, allow]); },
+    answer: async (s, id, answer) => { calls.push(['answer', s.id, id, answer]); },
+    dismiss: async (s, id) => { calls.push(['dismiss', s.id, id]); },
     create: async (input) => { calls.push(['create', input]); return 'new'; },
     terminal: (s) => ['prog', s.id],
   };
@@ -72,6 +75,30 @@ test('commands reach the chosen session', async (t) => {
   assert.deepEqual(calls, []);
 });
 
+test('answers to questions reach the session', async (t) => {
+  const { call, calls } = await panel(t);
+  const post = async (name, body) => (await call('POST', `/api/${name}`, { body })).status;
+  assert.equal(await post('answer', { id: 'a', form: 'frm_1', answer: { q0: 'Red', q1: ['Fig'] } }), 200);
+  assert.equal(await post('dismiss', { id: 'a', form: 'frm_1' }), 200);
+  assert.equal(await post('answer', { id: 'a', form: 'frm_1', answer: { q0: { x: 1 } } }), 400);
+  assert.equal(await post('answer', { id: 'a', form: 'frm_1' }), 400);
+  assert.deepEqual(calls, [['answer', 'a', 'frm_1', { q0: 'Red', q1: ['Fig'] }], ['dismiss', 'a', 'frm_1']]);
+});
+
+test('answers follow the rules of the form', () => {
+  const fields = [
+    { key: 'kind', type: 'string', options: [{ value: 'a', label: 'A' }] },
+    { key: 'n', type: 'integer', title: 'Adet', required: true, when: [{ key: 'kind', op: 'eq', value: 'a' }] },
+    { key: 'ok', type: 'boolean' },
+  ];
+  assert.deepEqual(visibleFields(fields, {}).map((f) => f.key), ['kind', 'ok']);
+  assert.match(buildAnswer(fields, {}).error, /En az bir/);
+  assert.deepEqual(buildAnswer(fields, { ok: false, n: '4' }), { answer: { ok: false } });
+  assert.match(buildAnswer(fields, { kind: 'a' }).error, /Adet/);
+  assert.match(buildAnswer(fields, { kind: 'a', n: '1.5' }).error, /sayı/);
+  assert.deepEqual(buildAnswer(fields, { kind: 'a', n: '4' }), { answer: { kind: 'a', n: 4 } });
+});
+
 test('new sessions and added projects need a real folder', async (t) => {
   const { call, calls } = await panel(t);
   const create = (body) => call('POST', '/api/create', { body: { cwd: tmpdir(), text: 'x', ...body } });
@@ -99,7 +126,7 @@ test('added and removed projects are remembered', async (t) => {
 
 test('the page gets Three.js with an import path a browser can follow', async (t) => {
   const { call } = await panel(t);
-  for (const path of ['/vendor/three.module.js', '/vendor/three.core.js', '/vendor/OrbitControls.js', '/universe.js', '/projects.js', '/icons.svg']) {
+  for (const path of ['/vendor/three.module.js', '/vendor/three.core.js', '/vendor/OrbitControls.js', '/universe.js', '/projects.js', '/forms.js', '/icons.svg']) {
     const { status, body } = await call('GET', path, { token: '' });
     assert.equal(status, 200, path);
     assert.doesNotMatch(body, /from ['"]three['"]/, path);

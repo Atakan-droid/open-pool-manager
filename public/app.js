@@ -1,5 +1,6 @@
 // Session text is untrusted output, so it only ever reaches the page through text nodes.
 import { groupProjects, projectId } from '/projects.js';
+import { buildAnswer, visibleFields } from '/forms.js';
 import { Universe } from '/universe.js';
 
 const $ = (id) => document.getElementById(id);
@@ -67,10 +68,12 @@ let loaded = false;
 let selected = null;
 let messages = [];
 let messagesLoaded = false;
+let messagesAt = 0;
 let listSignature = '';
 let projectSignature = '';
 let detailSignature = '';
 const drafts = new Map();
+const questions = new Map(); // form id -> its node, so polling never clears a half-written answer
 
 let universe = null;
 try {
@@ -203,7 +206,7 @@ function sun(color) {
 
 function renderProjects() {
   const count = (p, status) => p.sessions.filter((s) => s.status === status).length;
-  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting')]), [...filter], removed.map((p) => [p.id, p.label, p.sessions.length])]);
+  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting')]), [...filter], removed.map((p) => [p.id, p.label, p.sessions.length, count(p, 'waiting')])]);
   if (signature === projectSignature) return;
   projectSignature = signature;
   $('all').hidden = !filter.size;
@@ -222,7 +225,9 @@ function renderProjects() {
       el('button', { type: 'button', class: 'drop', title: 'Panelden kaldır (oturumlar silinmez)', 'aria-label': `${p.label} projesini kaldır`, onclick: () => removeProject(p) }, icon('x')));
   }));
   $('removed').hidden = !removed.length;
-  $('removed').querySelector('summary').textContent = `Kaldırılan projeler (${removed.length})`;
+  const asking = removed.reduce((n, p) => n + count(p, 'waiting'), 0);
+  $('removed').querySelector('summary').textContent = `Kaldırılan projeler (${removed.length})${asking ? `, ${asking} oturum sizi bekliyor` : ''}`;
+  $('removed').classList.toggle('asking', asking > 0);
   $('removed').querySelector('div').replaceChildren(...removed.map((p) => el('div', { class: 'project', title: p.cwd },
     el('span', { class: 'name' }, `${p.label}, ${p.sessions.length} oturum`),
     el('button', { type: 'button', class: 'link', 'aria-label': `${p.label} projesini geri getir`, onclick: () => restoreProject(p) }, 'Geri getir'))));
@@ -357,15 +362,98 @@ async function send(id, box) {
   box.focus();
 }
 
+/* Ajanın soruları */
+
+function fieldNode(field, formId, values, changed) {
+  const { key, type } = field;
+  const name = `${formId}-${key}`;
+  const heading = [field.title && el('b', {}, field.title), field.description && field.description !== field.title && el('span', {}, field.description)];
+  if (type === 'external') {
+    const safe = /^https?:\/\//i.test(field.url);
+    return el('div', { class: 'field' }, heading, safe
+      ? el('a', { href: field.url, target: '_blank', rel: 'noopener noreferrer' }, field.url) : el('code', {}, field.url));
+  }
+  if (field.default !== undefined) values[key] = field.default;
+  const options = type === 'boolean' ? [{ value: true, label: 'Evet' }, { value: false, label: 'Hayır' }] : field.options;
+  if (!options?.length) {
+    const input = el('input', {
+      type: type === 'string' ? 'text' : 'number', step: type === 'number' ? 'any' : null,
+      placeholder: field.placeholder, maxlength: field.maxLength, value: field.default,
+      oninput: () => { values[key] = input.value; changed(); },
+    });
+    return el('label', { class: 'field' }, heading, input);
+  }
+  const many = type === 'multiselect';
+  const boxes = [];
+  const read = () => {
+    const picked = boxes.filter(({ box }) => box.checked).map(({ value }) => (typeof value === 'function' ? value() : value)).filter((v) => v !== '');
+    values[key] = many ? picked : picked[0];
+    changed();
+  };
+  const choice = (value, checked, ...content) => {
+    const box = el('input', { type: many ? 'checkbox' : 'radio', name, checked, onchange: read });
+    boxes.push({ box, value });
+    return el('label', { class: 'choice' }, box, el('span', {}, ...content));
+  };
+  const chosen = (value) => (many ? field.default?.includes(value) : field.default === value);
+  const rows = options.map((o) => choice(o.value, chosen(o.value), el('b', {}, o.label), o.description && el('small', {}, o.description)));
+  if (field.custom) {
+    const text = el('input', {
+      type: 'text', placeholder: 'Kendi yanıtınızı yazın', 'aria-label': 'Kendi yanıtınız',
+      oninput: () => { boxes.at(-1).box.checked = Boolean(text.value.trim()); read(); },
+    });
+    rows.push(choice(() => text.value.trim(), false, text));
+    text.addEventListener('focus', () => { if (!many) { boxes.at(-1).box.checked = true; read(); } });
+  }
+  return el('fieldset', { class: 'field' }, el('legend', {}, heading, many && el('small', {}, 'Birden fazla seçebilirsiniz')), rows);
+}
+
+function questionNode(id, form) {
+  if (questions.has(form.id)) return questions.get(form.id);
+  const values = {};
+  const error = el('p', { class: 'error', role: 'alert', hidden: true });
+  const nodes = new Map();
+  const changed = () => {
+    const shown = visibleFields(form.fields, values);
+    for (const [field, node] of nodes) node.hidden = field.hidden || !shown.includes(field);
+    error.hidden = true;
+  };
+  for (const field of form.fields) nodes.set(field, fieldNode(field, form.id, values, changed));
+  const reply = async (name, body, done) => {
+    const buttons = node.querySelectorAll('button');
+    for (const b of buttons) b.disabled = true;
+    await act(name, { id, form: form.id, ...body }, done);
+    for (const b of buttons) b.disabled = false;
+  };
+  const node = el('form', {
+    class: 'approval question',
+    onsubmit: (e) => {
+      e.preventDefault();
+      const result = buildAnswer(form.fields, values);
+      error.textContent = result.error || '';
+      error.hidden = !result.error;
+      if (!result.error) reply('answer', { answer: result.answer }, 'Yanıtınız gönderildi');
+    },
+  },
+  form.title && el('h3', {}, form.title), ...nodes.values(), error,
+  el('div', { class: 'row end' },
+    el('button', { type: 'button', onclick: () => reply('dismiss', {}, 'Soru yanıtsız kapatıldı') }, 'Yanıtlamadan geç'),
+    el('button', { class: 'primary' }, icon('send'), 'Yanıtla')));
+  changed();
+  questions.set(form.id, node);
+  return node;
+}
+
 function renderDetail() {
   const s = current();
   if (!s) {
     if (selected && loaded) { close(); toast('Seçili oturum artık yok'); }
     return;
   }
-  const signature = JSON.stringify([s.id, s.title, s.status, s.live, s.approvals, s.question, s.model, compact.format(s.tokens)]);
+  const signature = JSON.stringify([s.id, s.title, s.status, s.live, s.approvals, s.forms.map((f) => f.id), s.model, compact.format(s.tokens)]);
   if (signature === detailSignature) return renderLog();
   detailSignature = signature;
+  const focused = document.activeElement?.closest('.question') ? document.activeElement : null;
   const typing = document.activeElement?.id === 'prompt';
   const log = $('log')?.dataset.session === s.id ? $('log') : el('div', { id: 'log', class: 'log', 'data-session': s.id, tabindex: '0', 'aria-label': 'Konuşma' });
   const scroll = log.scrollTop;
@@ -396,12 +484,13 @@ function renderDetail() {
         el('div', { class: 'row end' },
           el('button', { type: 'button', onclick: () => act('approve', { id: s.id, request: a.id, allow: false }, 'Reddedildi') }, 'Reddet'),
           el('button', { type: 'button', class: 'primary', onclick: () => act('approve', { id: s.id, request: a.id, allow: true }, 'Bir kez izin verildi') }, 'Bir kez izin ver')))),
-      s.question && el('div', { class: 'approval' }, el('p', {}, icon('hourglass'), el('span', {}, `${s.activity}. Yanıtlamak için terminalde açın.`)))),
+      s.forms.map((f) => questionNode(s.id, f))),
     log,
     el('div', { class: 'compose' }, area, el('button', { type: 'button', class: 'primary', onclick: () => send(s.id, area) }, icon('send'), 'Gönder')));
   $('detail').hidden = false;
   log.scrollTop = scroll;
   if (typing) area.focus();
+  else if (focused?.isConnected) focused.focus();
   renderLog();
 }
 
@@ -441,11 +530,13 @@ function renderLog() {
 async function loadMessages() {
   const id = selected;
   if (!id) return;
+  const at = current()?.updatedAt;
   try {
     const next = await request(`/api/messages?id=${encodeURIComponent(id)}`);
     if (id !== selected) return;
     messages = next;
     messagesLoaded = true;
+    messagesAt = at;
     renderLog();
   } catch (error) {
     if (id === selected && !messages.length) $('log')?.replaceChildren(el('p', { class: 'empty error' }, error.message));
@@ -541,6 +632,8 @@ insets();
 
 function render() {
   const all = groupProjects(sessions, added);
+  const open = new Set(sessions.flatMap((s) => s.forms.map((f) => f.id)));
+  for (const id of questions.keys()) if (!open.has(id)) questions.delete(id);
   projects = all.filter((p) => !hidden.includes(p.id));
   removed = all.filter((p) => hidden.includes(p.id));
   if (loaded) {
@@ -576,7 +669,8 @@ async function refresh() {
 async function loop() {
   if (!document.hidden) {
     if (!(await refresh())) return;
-    if (selected && (current()?.live || !messagesLoaded)) await loadMessages();
+    // The last message often lands just as the session goes idle, so compare times too.
+    if (selected && (current()?.live || !messagesLoaded || current()?.updatedAt !== messagesAt)) await loadMessages();
   }
   setTimeout(loop, POLL);
 }

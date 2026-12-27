@@ -107,7 +107,8 @@ export const opencode = {
         id: s.id, parentID: s.parentID || null, title: s.title || 'Adsız oturum', agent: s.agent, cwd: s.location.directory,
         provider: s.model?.providerID, model: s.model?.id,
         status: approvals.length || forms.length ? 'waiting' : on ? 'running' : s.outcome === 'failed' ? 'failed' : 'idle',
-        activity: forms.length ? `Soru bekliyor: ${forms[0].title}` : activity, action, question: forms.length > 0,
+        activity: forms.length ? `Soru: ${clip(forms[0].fields[0].description || forms[0].fields[0].title || forms[0].title)}` : activity, action,
+        forms: forms.map((f) => ({ id: f.id, title: f.metadata?.kind === 'question' ? '' : f.title, fields: f.fields })),
         startedAt: s.time.created, updatedAt: s.time.updated, busySince: on ? s.time.busy : null,
         tokens: s.tokens.input + s.tokens.output + s.tokens.reasoning + s.tokens.cache.read, cost: s.cost || 0,
         approvals, live: on,
@@ -126,6 +127,10 @@ export const opencode = {
 
   approve: (session, requestID, allow) =>
     api('POST', `${at(session.id)}/permission/${encodeURIComponent(requestID)}/reply`, { decision: allow ? 'once' : 'reject' }),
+
+  answer: (session, formID, answer) => api('POST', `${at(session.id)}/form/${encodeURIComponent(formID)}/reply`, { answer }),
+
+  dismiss: (session, formID) => api('DELETE', `${at(session.id)}/form/${encodeURIComponent(formID)}`),
 
   async create({ cwd, text, provider, model }) {
     const body = { location: { directory: cwd } };

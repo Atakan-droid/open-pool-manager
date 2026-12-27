@@ -23,6 +23,7 @@ const FILES = {
   '/app.js': ['app.js', JS],
   '/universe.js': ['universe.js', JS],
   '/projects.js': ['projects.js', JS],
+  '/forms.js': ['forms.js', JS],
   '/icons.svg': ['icons.svg', 'image/svg+xml'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
@@ -108,6 +109,17 @@ export function createApp({ source, token, port, settings, terminal = openTermin
       const session = await find(id);
       if (typeof allow !== 'boolean' || typeof request !== 'string') throw new PanelError('Eksik onay bilgisi');
       await source.approve(session, request, allow);
+    },
+    async answer({ id, form, answer }) {
+      const session = await find(id);
+      const valid = (v) => ['string', 'number', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every((x) => typeof x === 'string'));
+      if (typeof form !== 'string' || !answer || typeof answer !== 'object' || !Object.values(answer).every(valid)) throw new PanelError('Eksik yanıt bilgisi');
+      await source.answer(session, form, answer);
+    },
+    async dismiss({ id, form }) {
+      const session = await find(id);
+      if (typeof form !== 'string') throw new PanelError('Eksik yanıt bilgisi');
+      await source.dismiss(session, form);
     },
     async terminal({ id }) {
       const session = await find(id);
