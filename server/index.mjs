@@ -1,0 +1,51 @@
+import { randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from './app.mjs';
+import { opencode } from './opencode.mjs';
+import { claude } from './claude.mjs';
+import { codex } from './codex.mjs';
+
+const port = Number(process.env.PANEL_PORT || 4517);
+const home = join(homedir(), '.agent-panel');
+
+// The panel often runs without a visible console, so a crash must leave a trace.
+process.on('uncaughtException', (error) => {
+  console.error(error);
+  try { appendFileSync(join(home, 'crash.log'), `${new Date().toISOString()} ${error?.stack || error}\n`); } catch { /* nothing left to do */ }
+  process.exit(1);
+});
+
+async function loadToken() {
+  const path = join(home, 'token');
+  const saved = (await readFile(path, 'utf8').catch(() => '')).trim();
+  if (saved.length >= 32) return saved;
+  const token = randomBytes(32).toString('hex');
+  await mkdir(home, { recursive: true });
+  await writeFile(path, token, { mode: 0o600 });
+  return token;
+}
+
+const token = await loadToken();
+const server = createApp({ adapters: [opencode, claude, codex], token, port });
+
+server.on('error', (error) => {
+  console.error(error.code === 'EADDRINUSE' ? `${port} portu dolu. Panel zaten açık olabilir; değilse PANEL_PORT ile başka port verin.` : error.message);
+  process.exit(1);
+});
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Agent Panel: http://127.0.0.1:${port}`);
+  if (process.argv.includes('--open') && process.platform === 'win32') {
+    // The token travels in the URL fragment, which browsers never send to a server.
+    spawn('rundll32', ['url.dll,FileProtocolHandler', `http://127.0.0.1:${port}/#${token}`], { detached: true, stdio: 'ignore' }).unref();
+  } else {
+    console.log(`Anahtar: ${join(home, 'token')}`);
+  }
+});
+
+const shutdown = () => { codex.close(); process.exit(0); };
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

@@ -1,0 +1,18 @@
+{
+  "name": "agent-panel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenCode, Claude Code ve Codex oturumları için yerel kontrol paneli",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/index.mjs --open",
+    "serve": "node server/index.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}

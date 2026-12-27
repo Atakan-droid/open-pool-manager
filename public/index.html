@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Panel</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Agent Panel</h1>
+    <div id="tools" class="tools" role="group" aria-label="Araca göre süz"></div>
+    <button id="new" class="primary" type="button">Yeni oturum</button>
+  </header>
+
+  <main id="main">
+    <section class="side" aria-label="Oturumlar">
+      <div class="search">
+        <input id="search" type="search" placeholder="Başlık, klasör veya model ara" aria-label="Oturum ara">
+        <label class="check"><input id="internal" type="checkbox"> Yardımcı süreçleri göster</label>
+      </div>
+      <div id="list" class="list"></div>
+    </section>
+
+    <section id="detail" class="detail" aria-label="Seçili oturum">
+      <p class="empty">Akışını görmek ve komut yazmak için soldan bir oturum seçin.</p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="row end">
+        <button value="no">Vazgeç</button>
+        <button id="confirm-yes" class="danger" value="yes"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="create">
+    <form id="create-form">
+      <h2>Yeni oturum</h2>
+      <label>Araç
+        <select id="c-tool">
+          <option value="opencode">OpenCode (OpenRouter dahil)</option>
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+        </select>
+      </label>
+      <label>Klasör
+        <input id="c-cwd" list="folders" required spellcheck="false" placeholder="D:\Projects\...">
+        <datalist id="folders"></datalist>
+      </label>
+      <label id="c-provider-row">Sağlayıcı
+        <select id="c-provider"></select>
+      </label>
+      <label>Model <span class="hint">Boş bırakılırsa aracın varsayılanı kullanılır</span>
+        <input id="c-model" list="models" spellcheck="false" autocomplete="off">
+        <datalist id="models"></datalist>
+      </label>
+      <label>İlk komut
+        <textarea id="c-text" rows="5" required></textarea>
+      </label>
+      <p id="c-error" class="error" role="alert" hidden></p>
+      <div class="row end">
+        <button type="button" id="c-cancel">Vazgeç</button>
+        <button class="primary" id="c-submit">Oturumu başlat</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
