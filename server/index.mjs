@@ -6,8 +6,6 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.mjs';
 import { opencode } from './opencode.mjs';
-import { claude } from './claude.mjs';
-import { codex } from './codex.mjs';
 
 const port = Number(process.env.PANEL_PORT || 4517);
 const home = join(homedir(), '.agent-panel');
@@ -30,7 +28,7 @@ async function loadToken() {
 }
 
 const token = await loadToken();
-const server = createApp({ adapters: [opencode, claude, codex], token, port });
+const server = createApp({ source: opencode, token, port });
 
 server.on('error', (error) => {
   console.error(error.code === 'EADDRINUSE' ? `${port} portu dolu. Panel zaten açık olabilir; değilse PANEL_PORT ile başka port verin.` : error.message);
@@ -46,6 +44,3 @@ server.listen(port, '127.0.0.1', () => {
   }
 });
 
-const shutdown = () => { codex.close(); process.exit(0); };
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);

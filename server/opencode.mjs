@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { PanelError, block, cached, clip, describeInput, which } from './util.mjs';
 
 const registration = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'opencode', 'service.json');
-const HOST_AGENT_PROVIDER = 'claude-agent';
 
 async function api(method, path, body) {
   let service;
@@ -72,13 +71,12 @@ const models = cached(60000, async () => {
 });
 
 export const opencode = {
-  tool: 'opencode',
   models,
 
   async list() {
     const [active, recent] = await Promise.all([
       api('GET', '/api/session/active'),
-      api('GET', '/api/session?limit=60&order=desc'),
+      api('GET', '/api/session?limit=200&order=desc'),
     ]);
     const running = new Set(Object.keys(active.data));
     const rows = new Map(recent.data.map((s) => [s.id, s]));
@@ -90,6 +88,7 @@ export const opencode = {
     return Promise.all([...rows.values()].map(async (s) => {
       const on = running.has(s.id);
       let activity = '';
+      let action = null;
       let approvals = [];
       let forms = [];
       if (on) {
@@ -99,20 +98,19 @@ export const opencode = {
           api('GET', `${at(s.id)}/form`).catch(() => ({ data: [] })),
         ]);
         activity = lastActivity(messages);
+        const last = messages.at(-1);
+        action = last?.role === 'tool' ? last.name : null;
         approvals = permission.data.map((p) => ({ id: p.id, text: p.message || `${p.action}: ${p.resources.join(', ')}` }));
         forms = form.data;
       }
       return {
-        key: `opencode:${s.id}`, tool: 'opencode', id: s.id,
-        parentKey: s.parentID ? `opencode:${s.parentID}` : null,
-        title: s.title || '(başlıksız)', agent: s.agent, cwd: s.location.directory,
+        id: s.id, parentID: s.parentID || null, title: s.title || 'Adsız oturum', agent: s.agent, cwd: s.location.directory,
         provider: s.model?.providerID, model: s.model?.id,
         status: approvals.length || forms.length ? 'waiting' : on ? 'running' : s.outcome === 'failed' ? 'failed' : 'idle',
-        activity: forms.length ? `Soru bekliyor: ${forms[0].title}` : activity,
+        activity: forms.length ? `Soru bekliyor: ${forms[0].title}` : activity, action, question: forms.length > 0,
         startedAt: s.time.created, updatedAt: s.time.updated, busySince: on ? s.time.busy : null,
-        cost: s.cost || null, approvals, live: on,
-        can: { prompt: true, stop: on, terminal: true },
-        note: s.model?.providerID === HOST_AGENT_PROVIDER ? 'Bu oturum arkada Claude Code kullanıyor.' : null,
+        tokens: s.tokens.input + s.tokens.output + s.tokens.reasoning + s.tokens.cache.read, cost: s.cost || 0,
+        approvals, live: on,
       };
     }));
   },

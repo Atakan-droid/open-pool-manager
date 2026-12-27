@@ -1,8 +1,10 @@
-// Session text is untrusted output, so it only ever reaches the page through textContent.
+// Session text is untrusted output, so it only ever reaches the page through text nodes.
+import { groupProjects } from '/projects.js';
+import { Universe } from '/universe.js';
+
 const $ = (id) => document.getElementById(id);
-const TOOLS = { opencode: 'OpenCode', claude: 'Claude Code', codex: 'Codex' };
 const STATUS = { running: 'Çalışıyor', waiting: 'Sizi bekliyor', failed: 'Hata verdi', idle: 'Boşta' };
-const POLL = 2000;
+const POLL = 1500;
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -10,26 +12,73 @@ function el(tag, props = {}, ...children) {
     if (value == null || value === false) continue;
     if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
     else if (name === 'class') node.className = value;
-    else if (name in node && typeof value !== 'string') node[name] = value;
-    else node.setAttribute(name, value);
+    else node.setAttribute(name, value === true ? '' : value);
   }
-  node.append(...children.filter((c) => c != null && c !== false));
+  node.append(...children.flat().filter((c) => c != null && c !== false));
   return node;
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+function icon(name, className = 'icon') {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', className);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', `/icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+function actionIcon(name = '') {
+  const n = name.toLowerCase();
+  if (/shell|bash|exec|command|terminal/.test(n)) return 'terminal';
+  if (/edit|write|patch/.test(n)) return 'file-pen';
+  if (/web|fetch|http|browser/.test(n)) return 'globe';
+  if (/search|grep|glob|find/.test(n)) return 'search';
+  if (/read|list|file/.test(n)) return 'file-text';
+  if (/agent|task/.test(n)) return 'bot';
+  if (/image|video|skill/.test(n)) return 'sparkles';
+  return 'wrench';
+}
+
+const statusIcon = (s) => (s.status === 'waiting' ? 'hourglass' : s.status === 'failed' ? 'circle-alert'
+  : s.status === 'running' ? (s.action ? actionIcon(s.action) : 'sparkles') : s.parentID ? 'bot' : 'moon');
+
+/* Kayıtlı tercihler */
+
+const store = {
+  read(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
+  write(key, value) { localStorage.setItem(key, JSON.stringify(value)); },
+};
 if (location.hash.length > 20) {
   localStorage.setItem('panel-token', location.hash.slice(1));
   history.replaceState(null, '', '/');
 }
 const token = localStorage.getItem('panel-token') || '';
+const filter = new Set(store.read('panel-filter', []));
+let added = store.read('panel-projects', []);
 
-let state = { tools: [], sessions: [] };
-let filter = null;
+let sessions = [];
+let projects = [];
+let loaded = false;
 let selected = null;
 let messages = [];
+let messagesLoaded = false;
 let listSignature = '';
+let projectSignature = '';
 let detailSignature = '';
 const drafts = new Map();
+
+let universe = null;
+try {
+  universe = new Universe($('space'), $('labels'), { onSession: select, onProject: toggleProject });
+} catch (error) {
+  console.error(error);
+  document.querySelector('.hud').hidden = true;
+  toast('Tarayıcı üç boyutlu çizimi açamadı. Panel listeyle çalışmaya devam ediyor.', true);
+}
+
+/* Sunucu */
 
 async function request(path, body) {
   let response;
@@ -47,13 +96,12 @@ async function request(path, body) {
   return data;
 }
 
-let toastTimer;
 function toast(text, bad = false) {
   $('toast').textContent = text;
   $('toast').classList.toggle('bad', bad);
   $('toast').hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, bad ? 8000 : 4000);
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { $('toast').hidden = true; }, bad ? 7000 : 3500);
 }
 
 function ask(title, text, yes) {
@@ -69,139 +117,214 @@ function ask(title, text, yes) {
 
 async function act(name, body, done) {
   try {
-    const result = await request(`/api/${name}`, body);
-    toast(result.message || done);
+    await request(`/api/${name}`, body);
+    toast(done);
     refresh();
-    return result;
+    return true;
   } catch (error) {
     toast(error.message, true);
-    return null;
+    return false;
   }
 }
 
-/* Zaman ve etiketler */
+/* Biçimler */
 
 function span(ms) {
   const minutes = Math.max(0, Math.floor(ms / 60000));
-  if (minutes < 1) return 'az önce';
+  if (minutes < 1) return 'şimdi';
   if (minutes < 60) return `${minutes} dk`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} sa ${minutes % 60} dk`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} sa`;
   return `${Math.floor(minutes / 1440)} gün`;
 }
+const timeOf = (s) => span(Date.now() - (s.status === 'running' && s.busySince ? s.busySince : s.updatedAt));
+const compact = new Intl.NumberFormat('tr', { notation: 'compact', maximumFractionDigits: 1 });
 
-const timeOf = (s) => (s.status === 'running' && s.busySince ? span(Date.now() - s.busySince) : span(Date.now() - s.updatedAt));
-const folder = (cwd) => cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd;
-const modelOf = (s) => (s.model ? (s.provider && !s.model.startsWith(s.provider) ? `${s.provider}/${s.model}` : s.model) : null);
+/** A small, safe subset of Markdown: fences, headings, lists, bold and inline code. */
+function markdown(text) {
+  const inline = (line) => line.split(/(`[^`]+`|\*\*[^*]+\*\*)/).filter(Boolean).map((part) => {
+    if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) return el('code', {}, part.slice(1, -1));
+    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) return el('b', {}, part.slice(2, -2));
+    return part;
+  });
+  const out = [];
+  text.split(/^```.*$/m).forEach((chunk, i) => {
+    if (i % 2) return void out.push(el('pre', {}, chunk.replace(/^\n|\n$/g, '')));
+    for (const part of chunk.split(/\n{2,}/)) {
+      let rows = [];
+      let list = null;
+      const flush = () => { if (rows.length) out.push(el('p', {}, inline(rows.join('\n')))); rows = []; };
+      if (/^\s*\|.*\|\s*$/m.test(part)) { out.push(el('pre', {}, part.trim())); continue; }
+      for (const line of part.split('\n')) {
+        const heading = line.match(/^#{1,6}\s+(.*)/);
+        const item = line.match(/^\s*(?:([-*])|\d+\.)\s+(.*)/);
+        if (item) {
+          flush();
+          const tag = item[1] ? 'ul' : 'ol';
+          if (list?.localName !== tag) out.push(list = el(tag));
+          list.append(el('li', {}, inline(item[2])));
+          continue;
+        }
+        list = null;
+        if (heading) { flush(); out.push(el('h3', {}, inline(heading[1]))); } else if (line.trim()) rows.push(line);
+      }
+      flush();
+    }
+  });
+  return out;
+}
+
+/* Projeler */
+
+function toggleProject(id) {
+  if (filter.has(id)) filter.delete(id);
+  else filter.add(id);
+  store.write('panel-filter', [...filter]);
+  if (selected && filter.size && !filter.has(projectOf(selected)?.id)) close();
+  render();
+}
+
+const projectOf = (id) => projects.find((p) => p.sessions.some((s) => s.id === id));
+
+function sun(color) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', 'sun');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [r, opacity] of [[9.5, 0.16], [6.8, 0.3], [4.2, 1]]) {
+    const c = document.createElementNS(SVG, 'circle');
+    for (const [k, v] of Object.entries({ cx: 10, cy: 10, r, fill: color, 'fill-opacity': opacity })) c.setAttribute(k, v);
+    svg.append(c);
+  }
+  return svg;
+}
+
+function renderProjects() {
+  const count = (p, status) => p.sessions.filter((s) => s.status === status).length;
+  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting')]), [...filter]]);
+  if (signature === projectSignature) return;
+  projectSignature = signature;
+  $('all').hidden = !filter.size;
+  const focused = document.activeElement?.dataset?.project;
+  $('projects').replaceChildren(...projects.map((p) => {
+    const running = count(p, 'running');
+    const waiting = count(p, 'waiting');
+    const on = filter.has(p.id);
+    return el('div', { class: `project${on ? ' on' : filter.size ? ' off' : ''}`, title: p.cwd },
+      el('button', { type: 'button', class: 'pick', 'aria-pressed': String(on), 'data-project': p.id, onclick: () => toggleProject(p.id) },
+        sun(p.color),
+        el('span', { class: 'name' }, p.label),
+        waiting > 0 && el('span', { class: 'badge waiting', title: `${waiting} oturum sizi bekliyor` }, icon('hourglass'), String(waiting)),
+        running > 0 && el('span', { class: 'badge running', title: `${running} oturum çalışıyor` }, icon('sparkles'), String(running)),
+        el('span', { class: 'count', title: `${p.sessions.length} oturum` }, String(p.sessions.length))),
+      p.added && el('button', { type: 'button', class: 'drop', title: 'Eklenen projeyi kaldır', 'aria-label': `${p.label} projesini kaldır`, onclick: () => removeProject(p) }, icon('x')));
+  }));
+  if (focused) $('projects').querySelector(`[data-project="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function removeProject(project) {
+  added = added.filter((cwd) => cwd !== project.cwd);
+  store.write('panel-projects', added);
+  filter.delete(project.id);
+  store.write('panel-filter', [...filter]);
+  render();
+  toast(`${project.label} kaldırıldı. Oturumları silinmedi.`);
+}
 
 /* Oturum listesi */
 
 function visible() {
   const words = $('search').value.toLocaleLowerCase('tr').split(/\s+/).filter(Boolean);
-  return state.sessions.filter((s) => {
-    if (filter && s.tool !== filter) return false;
-    if (s.internal && !$('internal').checked) return false;
-    const text = [s.title, s.cwd, s.model, s.provider, s.agent, s.activity].join(' ').toLocaleLowerCase('tr');
-    return words.every((w) => text.includes(w));
-  });
+  return projects.filter((p) => !filter.size || filter.has(p.id)).flatMap((p) => p.sessions.map((s) => ({ ...s, project: p.label })))
+    .filter((s) => {
+      const text = [s.title, s.project, s.model, s.provider, s.agent, s.activity].join(' ').toLocaleLowerCase('tr');
+      return words.every((w) => text.includes(w));
+    });
 }
 
-/** Puts children under their parent; a tree is filed by its most urgent member. */
-function groups(sessions) {
-  const byKey = new Map(sessions.map((s) => [s.key, s]));
-  const children = new Map();
-  const roots = [];
-  for (const s of sessions) {
-    if (s.parentKey && byKey.has(s.parentKey)) children.set(s.parentKey, [...(children.get(s.parentKey) || []), s]);
-    else roots.push(s);
-  }
+/** Puts subagents under their parent; a tree is filed by its most urgent member. */
+function groups(rows) {
+  const ids = new Set(rows.map((s) => s.id));
   const recent = (a, b) => b.updatedAt - a.updatedAt;
-  const flat = (s, depth = 0) => [
-    { session: s, depth },
-    ...(children.get(s.key) || []).sort(recent).flatMap((c) => flat(c, depth + 1)),
-  ];
+  const flat = (s, depth) => [{ s, depth }, ...rows.filter((c) => c.parentID === s.id).sort(recent).flatMap((c) => flat(c, depth + 1))];
   const out = { waiting: [], running: [], rest: [] };
-  for (const root of roots.sort(recent)) {
-    const tree = flat(root);
-    const has = (status) => tree.some((t) => t.session.status === status);
-    out[has('running') ? 'running' : has('waiting') ? 'waiting' : 'rest'].push(...tree);
+  for (const root of rows.filter((s) => !ids.has(s.parentID)).sort(recent)) {
+    const tree = flat(root, 0);
+    const has = (status) => tree.some((t) => t.s.status === status);
+    out[has('waiting') ? 'waiting' : has('running') ? 'running' : 'rest'].push(...tree);
   }
   return out;
 }
 
 function renderList() {
-  const shown = visible();
-  const signature = JSON.stringify([shown.map((s) => [s.key, s.title, s.status, s.activity, s.parentKey, timeOf(s), modelOf(s)]), selected]);
+  const rows = visible();
+  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded]);
   if (signature === listSignature) return;
   listSignature = signature;
-
-  const focused = document.activeElement?.dataset?.key;
-  const { waiting, running, rest } = groups(shown);
-  const section = (title, rows) => (rows.length ? [
-    el('h2', {}, title),
-    ...rows.map(({ session: s, depth }) => el('button', {
-      type: 'button', class: `item${depth ? ' child' : ''}`, 'data-key': s.key,
-      'aria-current': String(s.key === selected), onclick: () => select(s.key),
-    },
-    el('span', { class: `dot ${s.status}`, role: 'img', 'aria-label': STATUS[s.status] }),
+  const focused = document.activeElement?.dataset?.id;
+  const { waiting, running, rest } = groups(rows);
+  const section = (title, list) => (list.length ? [el('h3', {}, title), ...list.map(({ s, depth }) => el('button', {
+    type: 'button', class: `item ${s.status}${depth ? ' child' : ''}`, 'data-id': s.id, 'aria-current': String(s.id === selected), onclick: () => select(s.id),
+  },
+  el('span', { class: 'orb', title: STATUS[s.status] }, icon(statusIcon(s))),
+  el('span', {},
     el('span', { class: 'title' }, s.title),
-    el('span', { class: 'time' }, timeOf(s)),
-    el('span', { class: 'meta' }, [TOOLS[s.tool], s.agent, folder(s.cwd), s.model].filter(Boolean).join(', ')),
-    s.activity && s.status !== 'idle' && el('span', { class: 'doing' }, s.activity))),
-  ] : []);
-  const nodes = [
-    ...section('Sizi bekliyor', waiting),
-    ...section('Çalışıyor', running),
-    ...section('Son oturumlar', rest),
-  ];
-  $('list').replaceChildren(...(nodes.length ? nodes : [el('p', { class: 'empty' }, state.at ? 'Bu süzgece uyan oturum yok.' : 'Oturumlar yükleniyor…')]));
-  if (focused) $('list').querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
-}
-
-function renderTools() {
-  const count = (tool) => state.sessions.filter((s) => (!tool || s.tool === tool) && s.status === 'running' && !s.internal).length;
-  const button = (tool, label, info) => el('button', {
-    type: 'button', class: info && !info.ok ? 'down' : null, title: info?.error, 'aria-pressed': String(filter === tool),
-    onclick: () => { filter = tool; renderTools(); renderList(); },
-  }, info && !info.ok ? `${label}: bağlantı yok` : `${label} ${count(tool)}`);
-  $('tools').replaceChildren(button(null, 'Tümü'), ...state.tools.map((t) => button(t.tool, TOOLS[t.tool], t)));
-  const waiting = state.sessions.filter((s) => s.status === 'waiting' && !s.internal).length;
-  document.title = waiting ? `(${waiting}) Agent Panel` : 'Agent Panel';
+    el('span', { class: 'meta' }, [s.project, s.agent, s.model].filter(Boolean).join(', ')),
+    s.live && s.activity && el('span', { class: 'doing' }, s.activity)),
+  el('span', { class: 'time' }, timeOf(s))))] : []);
+  const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Son oturumlar', rest)];
+  $('list').replaceChildren(...(nodes.length ? nodes : [el('p', { class: 'empty' },
+    !loaded ? 'Oturumlar yükleniyor…' : $('search').value ? 'Aramanıza uyan oturum yok.' : 'Bu projede henüz oturum yok. “Yeni oturum” ile başlatabilirsiniz.')]));
+  if (focused) $('list').querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
+  const count = sessions.filter((s) => s.status === 'waiting').length;
+  document.title = count ? `(${count}) Agent Panel` : 'Agent Panel';
 }
 
 /* Seçili oturum */
 
-const current = () => state.sessions.find((s) => s.key === selected);
+const current = () => sessions.find((s) => s.id === selected);
 
-async function select(key) {
-  selected = key;
+async function select(id) {
+  if (selected === id) return;
+  selected = id;
   messages = [];
+  messagesLoaded = false;
   detailSignature = '';
-  $('main').classList.add('open');
-  renderList();
   renderDetail();
+  insets();
+  universe?.select(id);
+  renderList();
   await loadMessages();
   const log = $('log');
   if (log) log.scrollTop = log.scrollHeight;
 }
 
-async function stop(s) {
-  const live = s.tool === 'claude' && s.promptMode === 'fork';
-  const ok = await ask('Oturum durdurulsun mu?', live
-    ? `“${s.title}” başka bir terminalde açık. Süreç ve alt ajanları kapatılır, yarım kalan iş kesilir. Konuşma kaydı silinmez.`
-    : `“${s.title}” şu anki işini yarıda keser. Konuşma kalır, sonra yeni komutla sürdürebilirsiniz.`, live ? 'Süreci kapat' : 'Durdur');
-  if (ok) act('stop', { key: s.key }, 'Oturum durduruldu');
+function close() {
+  const id = selected;
+  selected = null;
+  $('detail').hidden = true;
+  $('detail').replaceChildren();
+  insets();
+  universe?.select(null);
+  renderList();
+  $('list').querySelector(`[data-id="${CSS.escape(id || '')}"]`)?.focus();
 }
 
-async function send(s, box) {
+async function stop(s) {
+  if (await ask('Oturum durdurulsun mu?', `“${s.title}” şu anki işini yarıda keser. Konuşma kalır, sonra yeni komutla sürdürebilirsiniz.`, 'Durdur')) {
+    act('stop', { id: s.id }, 'Oturum durduruldu');
+  }
+}
+
+async function send(id, box) {
   const text = box.value.trim();
   if (!text || box.disabled) return;
   box.disabled = true;
-  const result = await act('prompt', { key: s.key, text }, 'Komut gönderildi');
+  const sent = await act('prompt', { id, text }, 'Komut gönderildi');
   box.disabled = false;
-  if (result) {
+  if (sent) {
     box.value = '';
-    drafts.delete(s.key);
-    setTimeout(loadMessages, 800);
+    drafts.delete(id);
+    setTimeout(loadMessages, 500);
   }
   box.focus();
 }
@@ -209,51 +332,56 @@ async function send(s, box) {
 function renderDetail() {
   const s = current();
   if (!s) {
-    if (selected && state.at) $('detail').replaceChildren(el('p', { class: 'empty' }, 'Bu oturum artık listede yok. Soldan başka bir oturum seçin.'));
-    detailSignature = '';
+    if (selected && loaded) { close(); toast('Seçili oturum artık yok'); }
     return;
   }
-  const signature = JSON.stringify([s.key, s.title, s.status, s.can, s.approvals, s.note, s.promptMode]);
-  if (signature !== detailSignature) {
-    const box = $('prompt');
-    const typing = box && document.activeElement === box;
-    detailSignature = signature;
-    const keepLog = $('log')?.dataset.key === s.key ? $('log') : el('div', { id: 'log', class: 'log', 'data-key': s.key, tabindex: '0', 'aria-label': 'Konuşma' });
-    const scroll = keepLog.scrollTop;
-    const area = el('textarea', {
-      id: 'prompt', rows: '2', 'aria-label': 'Komut', placeholder: 'Komut yazın. Göndermek için Ctrl+Enter',
-      oninput: () => drafts.set(s.key, area.value),
-      onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(current() || s, area); } },
-    });
-    area.value = drafts.get(s.key) || '';
-    $('detail').replaceChildren(
-      el('div', { class: 'head' },
-        el('div', {},
-          el('h2', {}, s.title),
-          el('p', { class: 'meta' }, el('span', { class: `status ${s.status}` }, STATUS[s.status]), `, ${[TOOLS[s.tool], s.agent, modelOf(s)].filter(Boolean).join(', ')}`),
-          el('p', { class: 'meta' }, s.cwd)),
-        el('button', { type: 'button', class: 'back', onclick: () => $('main').classList.remove('open') }, 'Listeye dön'),
-        s.can.terminal && el('button', { type: 'button', onclick: () => act('terminal', { key: s.key }, 'Terminal açıldı') }, 'Terminalde aç'),
-        s.can.stop && el('button', { type: 'button', class: 'danger', onclick: () => stop(s) }, 'Durdur')),
-      el('div', { class: 'notices' }, ...s.approvals.map((a) => el('div', { class: 'approval' },
-        el('p', {}, a.text),
-        el('button', { type: 'button', onclick: () => act('approve', { key: s.key, request: a.id, allow: false }, 'Reddedildi') }, 'Reddet'),
-        el('button', { type: 'button', class: 'primary', onclick: () => act('approve', { key: s.key, request: a.id, allow: true }, 'Bir kez izin verildi') }, 'Bir kez izin ver')))),
-      keepLog,
-      el('div', { class: 'compose' },
-        s.note && el('p', { class: 'hint' }, s.note),
-        s.can.prompt && el('div', { class: 'row' }, area,
-          el('button', { type: 'button', class: 'primary', onclick: () => send(current() || s, area) }, s.promptMode === 'fork' ? 'Kopyaya gönder' : 'Gönder'))));
-    keepLog.scrollTop = scroll;
-    if (typing) area.focus();
-  }
+  const signature = JSON.stringify([s.id, s.title, s.status, s.live, s.approvals, s.question, s.model, compact.format(s.tokens)]);
+  if (signature === detailSignature) return renderLog();
+  detailSignature = signature;
+  const typing = document.activeElement?.id === 'prompt';
+  const log = $('log')?.dataset.session === s.id ? $('log') : el('div', { id: 'log', class: 'log', 'data-session': s.id, tabindex: '0', 'aria-label': 'Konuşma' });
+  const scroll = log.scrollTop;
+  const area = el('textarea', {
+    id: 'prompt', rows: '1', 'aria-label': 'Komut', placeholder: s.live ? 'Çalışırken yönlendirin (Ctrl+Enter)' : 'Komut yazın (Ctrl+Enter)',
+    oninput: () => drafts.set(s.id, area.value),
+    onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(s.id, area); } },
+  });
+  area.value = drafts.get(s.id) || '';
+  const fact = (name, text, title) => text && el('span', { title }, icon(name), text);
+  $('detail').replaceChildren(
+    el('div', { class: 'head' },
+      el('div', { class: 'top' },
+        el('div', {}, el('h2', {}, s.title), el('span', { class: `status ${s.status}` }, icon(statusIcon(s)), STATUS[s.status])),
+        el('button', { type: 'button', class: 'icon-only', title: 'Kapat', 'aria-label': 'Oturum panelini kapat', onclick: close }, icon('x'))),
+      el('div', { class: 'facts' },
+        fact('folder', s.cwd, 'Klasör'),
+        fact('bot', s.agent, 'Ajan'),
+        fact('sparkles', [s.provider, s.model].filter(Boolean).join('/'), 'Model'),
+        fact('orbit', s.tokens ? `${compact.format(s.tokens)} token` : null, 'Önbellek dahil toplam'),
+        fact('coins', s.cost ? `$${s.cost.toFixed(s.cost < 1 ? 3 : 2)}` : null, 'Maliyet')),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', onclick: () => act('terminal', { id: s.id }, 'Terminal açıldı') }, icon('terminal'), 'Terminalde aç'),
+        s.live && el('button', { type: 'button', class: 'danger', onclick: () => stop(s) }, icon('square'), 'Durdur'))),
+    el('div', {},
+      s.approvals.map((a) => el('div', { class: 'approval' },
+        el('p', {}, icon('shield-check'), el('span', {}, a.text)),
+        el('div', { class: 'row end' },
+          el('button', { type: 'button', onclick: () => act('approve', { id: s.id, request: a.id, allow: false }, 'Reddedildi') }, 'Reddet'),
+          el('button', { type: 'button', class: 'primary', onclick: () => act('approve', { id: s.id, request: a.id, allow: true }, 'Bir kez izin verildi') }, 'Bir kez izin ver')))),
+      s.question && el('div', { class: 'approval' }, el('p', {}, icon('hourglass'), el('span', {}, `${s.activity}. Yanıtlamak için terminalde açın.`)))),
+    log,
+    el('div', { class: 'compose' }, area, el('button', { type: 'button', class: 'primary', onclick: () => send(s.id, area) }, icon('send'), 'Gönder')));
+  $('detail').hidden = false;
+  log.scrollTop = scroll;
+  if (typing) area.focus();
   renderLog();
 }
 
 function messageNode(m) {
-  if (m.role !== 'tool') return el('div', { class: `msg ${m.role}${m.text.length > 900 ? ' long' : ''}` }, m.text);
+  if (m.role === 'user') return el('div', { class: 'msg user' }, icon('user'), el('p', {}, m.text));
+  if (m.role === 'assistant') return el('div', { class: 'msg' }, markdown(m.text));
   return el('details', { class: `call ${m.status || ''}` },
-    el('summary', {}, el('b', {}, m.name), ` ${m.summary || ''}`),
+    el('summary', {}, icon(actionIcon(m.name)), el('span', {}, el('b', {}, m.name), ` ${m.summary || ''}`)),
     m.input && m.input !== m.summary && el('pre', {}, m.input),
     m.text && el('pre', {}, m.text));
 }
@@ -261,7 +389,7 @@ function messageNode(m) {
 function renderLog() {
   const log = $('log');
   if (!log) return;
-  if (!messages.length) return void log.replaceChildren(el('p', { class: 'empty' }, log.dataset.loaded ? 'Bu oturumda gösterilecek mesaj yok.' : 'Konuşma yükleniyor…'));
+  if (!messages.length) return void log.replaceChildren(el('p', { class: 'empty' }, messagesLoaded ? 'Bu oturumda gösterilecek mesaj yok.' : 'Konuşma yükleniyor…'));
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   const old = new Map([...log.children].map((n) => [n.dataset.id, n]));
   const nodes = messages.map((m) => {
@@ -283,87 +411,128 @@ function renderLog() {
 }
 
 async function loadMessages() {
-  const key = selected;
-  if (!key) return;
+  const id = selected;
+  if (!id) return;
   try {
-    const next = await request(`/api/messages?key=${encodeURIComponent(key)}`);
-    if (key !== selected) return;
+    const next = await request(`/api/messages?id=${encodeURIComponent(id)}`);
+    if (id !== selected) return;
     messages = next;
-    if ($('log')) $('log').dataset.loaded = '1';
+    messagesLoaded = true;
     renderLog();
   } catch (error) {
-    if (key === selected && !messages.length) $('log')?.replaceChildren(el('p', { class: 'empty error' }, error.message));
+    if (id === selected && !messages.length) $('log')?.replaceChildren(el('p', { class: 'empty error' }, error.message));
   }
 }
 
-/* Yeni oturum */
+/* Pencereler */
 
-let models = [];
-
-function fillModels() {
-  const tool = $('c-tool').value;
-  $('c-provider-row').hidden = tool !== 'opencode';
-  const list = tool === 'opencode' ? models.filter((m) => m.provider === $('c-provider').value) : [];
-  $('models').replaceChildren(...list.map((m) => el('option', { value: m.id }, m.name)));
-  $('c-model').value = '';
-}
-
-async function openCreate() {
-  $('c-error').hidden = true;
-  $('c-cwd').value ||= current()?.cwd || '';
-  $('folders').replaceChildren(...[...new Set(state.sessions.filter((s) => !s.internal).map((s) => s.cwd))].map((value) => el('option', { value })));
-  $('create').showModal();
-  if (models.length) return;
-  try { models = await request('/api/models'); } catch { models = []; }
-  const providers = [...new Set(models.map((m) => m.provider))].sort((a, b) => (b === 'openrouter') - (a === 'openrouter') || a.localeCompare(b));
-  $('c-provider').replaceChildren(...providers.map((p) => el('option', { value: p }, p)));
-  fillModels();
-}
-
-$('create-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  $('c-submit').disabled = true;
-  $('c-error').hidden = true;
-  const tool = $('c-tool').value;
+async function submitting(form, errorNode, work) {
+  const button = form.querySelector('button.primary');
+  button.disabled = true;
+  errorNode.hidden = true;
   try {
-    const model = $('c-model').value.trim();
-    await request('/api/create', {
-      tool, cwd: $('c-cwd').value.trim(), text: $('c-text').value, model: model || undefined,
-      provider: tool === 'opencode' && model ? $('c-provider').value : undefined,
-    });
-    $('create').close();
-    $('c-text').value = '';
-    toast(`${TOOLS[tool]} oturumu başladı`);
-    refresh();
+    await work();
+    form.closest('dialog').close();
   } catch (error) {
-    $('c-error').textContent = error.message;
-    $('c-error').hidden = false;
+    errorNode.textContent = error.message;
+    errorNode.hidden = false;
   } finally {
-    $('c-submit').disabled = false;
+    button.disabled = false;
   }
+}
+
+$('add').addEventListener('click', () => { $('add-error').hidden = true; $('add-cwd').value = ''; $('add-dialog').showModal(); });
+$('add-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitting(event.target, $('add-error'), async () => {
+    const { cwd } = await request('/api/folder', { cwd: $('add-cwd').value.trim().replace(/^"|"$/g, '') });
+    if (added.some((x) => x.toLowerCase() === cwd.toLowerCase())) throw new Error('Bu proje zaten ekli');
+    added = [...added, cwd];
+    store.write('panel-projects', added);
+    render();
+    toast('Proje evrene eklendi');
+  });
 });
 
-$('new').addEventListener('click', openCreate);
-$('c-cancel').addEventListener('click', () => $('create').close());
-$('c-tool').addEventListener('change', fillModels);
+let models = [];
+function fillModels() {
+  const list = models.filter((m) => m.provider === $('c-provider').value);
+  $('models').replaceChildren(...list.map((m) => el('option', { value: m.id }, m.name)));
+  $('c-model').value = '';
+  $('c-model').required = Boolean($('c-provider').value);
+  $('c-model').disabled = !$('c-provider').value;
+}
+
+$('new').addEventListener('click', async () => {
+  $('c-error').hidden = true;
+  const only = filter.size === 1 ? projects.find((p) => filter.has(p.id)) : null;
+  $('c-cwd').value = current()?.cwd || only?.cwd || $('c-cwd').value;
+  $('folders').replaceChildren(...projects.map((p) => el('option', { value: p.cwd })));
+  $('create').showModal();
+  if (models.length) return;
+  $('c-provider').replaceChildren(el('option', { value: '' }, 'OpenCode varsayılanı'));
+  fillModels();
+  try { models = await request('/api/models'); } catch (error) { toast(error.message, true); }
+  const providers = [...new Set(models.map((m) => m.provider))].sort((a, b) => (b === 'openrouter') - (a === 'openrouter') || a.localeCompare(b));
+  $('c-provider').append(...providers.map((p) => el('option', { value: p }, p)));
+});
 $('c-provider').addEventListener('change', fillModels);
+$('create-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitting(event.target, $('c-error'), async () => {
+    const provider = $('c-provider').value || undefined;
+    const { id } = await request('/api/create', { cwd: $('c-cwd').value.trim(), text: $('c-text').value, provider, model: provider && $('c-model').value.trim() });
+    $('c-text').value = '';
+    await refresh();
+    toast('Oturum başladı');
+    if (sessions.some((s) => s.id === id)) select(id);
+  });
+});
+for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
+
+$('all').addEventListener('click', () => { filter.clear(); store.write('panel-filter', []); render(); });
 $('search').addEventListener('input', renderList);
-$('internal').addEventListener('change', renderList);
+$('fit').addEventListener('click', () => { if (selected) close(); else universe?.fit(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && selected && !document.querySelector('dialog[open]')) close();
+});
 
 /* Yenileme */
 
+function insets() {
+  if (!universe) return;
+  if (innerWidth <= 760) return universe.setInsets({ left: 0, right: 0, top: 0, bottom: innerHeight * 0.58 });
+  const detail = $('detail').hidden ? 0 : $('detail').offsetWidth + 12;
+  universe.setInsets({ left: $('nav').offsetWidth + 12, right: detail, top: 0, bottom: 44 });
+}
+addEventListener('resize', insets);
+insets();
+
+function render() {
+  projects = groupProjects(sessions, added);
+  if (loaded) {
+    // A project whose last session was deleted must not keep hiding everything else.
+    for (const id of [...filter]) if (!projects.some((p) => p.id === id)) filter.delete(id);
+  }
+  renderProjects();
+  renderList();
+  renderDetail();
+  universe?.update(projects, filter);
+}
+
 async function refresh() {
   try {
-    state = await request('/api/state');
-    renderTools();
-    renderList();
-    renderDetail();
+    ({ sessions } = await request('/api/state'));
+    loaded = true;
+    refresh.failed = false;
+    render();
   } catch (error) {
     if (error.status === 401) {
       $('list').replaceChildren(el('p', { class: 'empty' }, 'Panel anahtarı yok ya da eski. Paneli “npm start” ile açın.'));
       return false;
     }
-    toast(error.message, true);
+    if (!refresh.failed) toast(error.message, true);
+    refresh.failed = true;
   }
   return true;
 }
@@ -371,7 +540,7 @@ async function refresh() {
 async function loop() {
   if (!document.hidden) {
     if (!(await refresh())) return;
-    if (current()?.live || !messages.length) await loadMessages();
+    if (selected && (current()?.live || !messagesLoaded)) await loadMessages();
   }
   setTimeout(loop, POLL);
 }

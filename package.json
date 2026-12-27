@@ -1,8 +1,8 @@
 {
   "name": "agent-panel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "OpenCode, Claude Code ve Codex oturumları için yerel kontrol paneli",
+  "description": "OpenCode oturumlarını üç boyutlu bir evren olarak gösteren yerel kontrol paneli",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -10,9 +10,13 @@
   "scripts": {
     "start": "node server/index.mjs --open",
     "serve": "node server/index.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "icons": "node tool/build-icons.mjs"
   },
   "dependencies": {
-    "ws": "^8.23.4"
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "lucide-static": "^1.96.0"
   }
 }

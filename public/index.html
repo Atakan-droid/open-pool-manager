@@ -9,25 +9,42 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="top">
-    <h1>Agent Panel</h1>
-    <div id="tools" class="tools" role="group" aria-label="Araca göre süz"></div>
-    <button id="new" class="primary" type="button">Yeni oturum</button>
-  </header>
+  <canvas id="space" aria-hidden="true"></canvas>
+  <div id="labels" class="labels" aria-hidden="true"></div>
 
-  <main id="main">
-    <section class="side" aria-label="Oturumlar">
-      <div class="search">
-        <input id="search" type="search" placeholder="Başlık, klasör veya model ara" aria-label="Oturum ara">
-        <label class="check"><input id="internal" type="checkbox"> Yardımcı süreçleri göster</label>
-      </div>
-      <div id="list" class="list"></div>
-    </section>
+  <aside id="nav" class="nav" aria-label="Projeler ve oturumlar">
+    <header class="brand">
+      <svg class="icon big"><use href="/icons.svg#orbit"/></svg>
+      <h1>Agent Panel</h1>
+      <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
+    </header>
+    <div class="scroll">
+      <section aria-labelledby="projects-title">
+        <div class="heading">
+          <h2 id="projects-title">Projeler</h2>
+          <button id="all" class="link" type="button" hidden>Filtreyi temizle</button>
+          <button id="add" class="icon-only" type="button" title="Proje ekle" aria-label="Proje ekle"><svg class="icon"><use href="/icons.svg#folder-plus"/></svg></button>
+        </div>
+        <div id="projects" class="projects"></div>
+      </section>
+      <section aria-label="Oturumlar">
+        <div class="search">
+          <svg class="icon"><use href="/icons.svg#search"/></svg>
+          <input id="search" type="search" placeholder="Oturum, model veya ajan ara" aria-label="Oturum ara">
+        </div>
+        <div id="list"></div>
+      </section>
+    </div>
+  </aside>
 
-    <section id="detail" class="detail" aria-label="Seçili oturum">
-      <p class="empty">Akışını görmek ve komut yazmak için soldan bir oturum seçin.</p>
-    </section>
-  </main>
+  <main id="detail" class="detail" aria-label="Seçili oturum" hidden></main>
+
+  <div class="hud">
+    <span><i class="key running"></i>Çalışıyor</span>
+    <span><i class="key waiting"></i>Sizi bekliyor</span>
+    <span><i class="key failed"></i>Hata verdi</span>
+    <button id="fit" type="button"><svg class="icon"><use href="/icons.svg#maximize"/></svg>Tümünü göster</button>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
@@ -42,34 +59,44 @@
     </form>
   </dialog>
 
+  <dialog id="add-dialog">
+    <form id="add-form">
+      <h2>Proje ekle</h2>
+      <p class="hint">Klasör, henüz oturumu olmasa da evrende bir yıldız olarak görünür. Alt klasörlerindeki oturumlar bu projede toplanır.</p>
+      <label>Klasör yolu
+        <input id="add-cwd" required spellcheck="false" autocomplete="off" placeholder="D:\Projects\...">
+      </label>
+      <p id="add-error" class="error" role="alert" hidden></p>
+      <div class="row end">
+        <button type="button" data-close>Vazgeç</button>
+        <button class="primary">Projeyi ekle</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="create">
     <form id="create-form">
       <h2>Yeni oturum</h2>
-      <label>Araç
-        <select id="c-tool">
-          <option value="opencode">OpenCode (OpenRouter dahil)</option>
-          <option value="claude">Claude Code</option>
-          <option value="codex">Codex</option>
-        </select>
-      </label>
-      <label>Klasör
-        <input id="c-cwd" list="folders" required spellcheck="false" placeholder="D:\Projects\...">
+      <label>Proje klasörü
+        <input id="c-cwd" list="folders" required spellcheck="false" autocomplete="off" placeholder="D:\Projects\...">
         <datalist id="folders"></datalist>
       </label>
-      <label id="c-provider-row">Sağlayıcı
-        <select id="c-provider"></select>
-      </label>
-      <label>Model <span class="hint">Boş bırakılırsa aracın varsayılanı kullanılır</span>
-        <input id="c-model" list="models" spellcheck="false" autocomplete="off">
-        <datalist id="models"></datalist>
-      </label>
+      <div class="pair">
+        <label>Sağlayıcı
+          <select id="c-provider"></select>
+        </label>
+        <label>Model
+          <input id="c-model" list="models" spellcheck="false" autocomplete="off">
+          <datalist id="models"></datalist>
+        </label>
+      </div>
       <label>İlk komut
         <textarea id="c-text" rows="5" required></textarea>
       </label>
       <p id="c-error" class="error" role="alert" hidden></p>
       <div class="row end">
-        <button type="button" id="c-cancel">Vazgeç</button>
-        <button class="primary" id="c-submit">Oturumu başlat</button>
+        <button type="button" data-close>Vazgeç</button>
+        <button class="primary" id="c-submit"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Oturumu başlat</button>
       </div>
     </form>
   </dialog>

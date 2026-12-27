@@ -1,0 +1,58 @@
+// Pure grouping logic, shared by the page and the tests.
+
+const STAR_COLORS = ['#ffb545', '#4fa8ff', '#ff6f4d', '#3fd6c4', '#ff8fa8', '#a8dd55', '#e9e2d0', '#c08cff'];
+
+export const hash = (text) => {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
+
+const norm = (path) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLocaleLowerCase('en');
+export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+
+/**
+ * Groups sessions by folder. A session inside a folder the user added belongs to that project;
+ * otherwise its own folder is the project. Subagents always follow their parent.
+ */
+export function groupProjects(sessions, added = []) {
+  const projects = new Map();
+  const ensure = (cwd, isAdded = false) => {
+    const id = norm(cwd);
+    if (!projects.has(id)) projects.set(id, { id, cwd, name: folderName(cwd), added: isAdded, sessions: [] });
+    return projects.get(id);
+  };
+  const roots = added.map((cwd) => ensure(cwd, true)).sort((a, b) => b.id.length - a.id.length);
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const rootOf = (session) => {
+    const seen = new Set();
+    while (byId.has(session.parentID) && !seen.has(session.id)) {
+      seen.add(session.id);
+      session = byId.get(session.parentID);
+    }
+    return session;
+  };
+  for (const session of sessions) {
+    const cwd = rootOf(session).cwd;
+    const path = norm(cwd);
+    const home = roots.find((p) => path === p.id || path.startsWith(p.id + '\\'));
+    (home || ensure(cwd)).sessions.push(session);
+  }
+  const list = [...projects.values()];
+  // Two folders with the same name need their parent folder to tell them apart.
+  for (const p of list) {
+    if (list.some((q) => q !== p && q.name === p.name && q.cwd !== p.cwd)) p.label = p.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
+    else p.label = p.name;
+  }
+  list.sort((a, b) => a.id.localeCompare(b.id));
+  // A project's name picks its colour; when that one is taken, the next free colour is used.
+  let free = new Set(STAR_COLORS);
+  for (const p of list) {
+    if (!free.size) free = new Set(STAR_COLORS);
+    let slot = hash(p.id) % STAR_COLORS.length;
+    while (!free.has(STAR_COLORS[slot])) slot = (slot + 1) % STAR_COLORS.length;
+    p.color = STAR_COLORS[slot];
+    free.delete(p.color);
+  }
+  return list;
+}

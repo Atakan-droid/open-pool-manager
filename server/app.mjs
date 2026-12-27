@@ -2,14 +2,28 @@ import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PanelError, cached, which } from './util.mjs';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
+const three = fileURLToPath(new URL('../node_modules/three/', import.meta.url));
+const JS = 'text/javascript; charset=utf-8';
+
+// The browser cannot resolve the bare name "three", and an import map would need an inline script.
+const bareThree = (code) => code.replace(/from 'three'/g, "from '/vendor/three.module.js'");
+const VENDOR = {
+  '/vendor/three.module.js': { path: join(three, 'build', 'three.module.js') },
+  '/vendor/three.core.js': { path: join(three, 'build', 'three.core.js') },
+  '/vendor/OrbitControls.js': { path: join(three, 'examples', 'jsm', 'controls', 'OrbitControls.js'), edit: bareThree },
+};
+
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
-  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/app.js': ['app.js', JS],
+  '/universe.js': ['universe.js', JS],
+  '/projects.js': ['projects.js', JS],
+  '/icons.svg': ['icons.svg', 'image/svg+xml'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
 const MAX_BODY = 200 * 1024;
@@ -48,75 +62,63 @@ function openTerminal(command, cwd) {
     .unref();
 }
 
-export function createApp({ adapters, token, port, terminal = openTerminal }) {
-  const byTool = new Map(adapters.map((a) => [a.tool, a]));
+export function createApp({ source, token, port, terminal = openTerminal }) {
   let sessions = new Map();
 
-  const state = cached(1500, async () => {
-    const results = await Promise.allSettled(adapters.map((a) => a.list()));
-    const all = [];
-    const tools = results.map((result, i) => {
-      if (result.status === 'fulfilled') all.push(...result.value);
-      return {
-        tool: adapters[i].tool,
-        ok: result.status === 'fulfilled',
-        error: result.status === 'rejected' ? result.reason.message : null,
-      };
-    });
-    sessions = new Map(all.map((s) => [s.key, s]));
-    return { at: Date.now(), tools, sessions: all.map(({ file, pid, shortId, ...open }) => open) };
+  const state = cached(1000, async () => {
+    const list = await source.list();
+    sessions = new Map(list.map((s) => [s.id, s]));
+    return { at: Date.now(), sessions: list };
   });
 
   // Commands only ever target sessions this server listed itself.
-  const find = async (key) => {
-    if (!sessions.has(key)) await state();
-    const session = sessions.get(key);
+  const find = async (id) => {
+    if (!sessions.has(id)) await state();
+    const session = sessions.get(id);
     if (!session) throw new PanelError('Oturum bulunamadı', 404);
-    return [byTool.get(session.tool), session];
+    return session;
+  };
+
+  const folder = async (cwd) => {
+    if (typeof cwd !== 'string' || !isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory()) {
+      throw new PanelError('Klasör bulunamadı. Tam yol yazın.');
+    }
+    return resolve(cwd);
   };
 
   const actions = {
-    async prompt({ key, text }) {
-      const [adapter, session] = await find(key);
-      if (!session.can.prompt) throw new PanelError(session.note || 'Bu oturuma komut gönderilemiyor', 409);
-      return adapter.prompt(session, needText(text));
+    prompt: async ({ id, text }) => void await source.prompt(await find(id), needText(text)),
+    async stop({ id }) {
+      const session = await find(id);
+      if (!session.live) throw new PanelError('Oturum zaten durmuştu', 409);
+      await source.stop(session);
     },
-    async stop({ key }) {
-      const [adapter, session] = await find(key);
-      if (!session.can.stop) throw new PanelError(session.note || 'Bu oturum durdurulamıyor', 409);
-      await adapter.stop(session);
-    },
-    async approve({ key, request, allow }) {
-      const [adapter, session] = await find(key);
+    async approve({ id, request, allow }) {
+      const session = await find(id);
       if (typeof allow !== 'boolean' || typeof request !== 'string') throw new PanelError('Eksik onay bilgisi');
-      if (!adapter.approve) throw new PanelError('Bu araçta onay panelden verilemiyor', 409);
-      await adapter.approve(session, request, allow);
+      await source.approve(session, request, allow);
     },
-    async terminal({ key }) {
-      const [adapter, session] = await find(key);
-      if (!session.can.terminal) throw new PanelError(session.note || 'Terminalde açılamıyor', 409);
-      terminal(adapter.terminal(session), session.cwd);
+    async terminal({ id }) {
+      const session = await find(id);
+      terminal(source.terminal(session), session.cwd);
     },
-    async create({ tool, cwd, text, provider, model }) {
-      const adapter = byTool.get(tool);
-      if (!adapter) throw new PanelError('Bilinmeyen araç');
-      if (typeof cwd !== 'string' || !isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory()) {
-        throw new PanelError('Klasör bulunamadı. Tam yol yazın.');
-      }
+    folder: async ({ cwd }) => ({ cwd: await folder(cwd) }),
+    async create({ cwd, text, provider, model }) {
+      const directory = await folder(cwd);
       for (const value of [provider, model]) {
-        if (value && (typeof value !== 'string' || !/^[\w.:/@-]+$/.test(value) || value.startsWith('-'))) throw new PanelError('Geçersiz model adı');
+        if (value && (typeof value !== 'string' || !/^[\w.:/@-]+$/.test(value))) throw new PanelError('Geçersiz model adı');
       }
-      return { id: await adapter.create({ cwd, text: needText(text), provider, model }) };
+      return { id: await source.create({ cwd: directory, text: needText(text), provider, model }) };
     },
   };
 
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
   return createServer(async (req, res) => {
-    const reply = (status, body, type = 'application/json; charset=utf-8') => {
+    const reply = (status, body, type = 'application/json; charset=utf-8', cache = 'no-store') => {
       res.writeHead(status, {
         'content-type': type,
-        'cache-control': 'no-store',
+        'cache-control': cache,
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -131,20 +133,23 @@ export function createApp({ adapters, token, port, terminal = openTerminal }) {
         const [name, type] = FILES[url.pathname];
         return reply(200, await readFile(join(publicDir, name)), type);
       }
+      if (req.method === 'GET' && Object.hasOwn(VENDOR, url.pathname)) {
+        const { path, edit = (code) => code } = VENDOR[url.pathname];
+        return reply(200, edit(await readFile(path, 'utf8')), JS, 'private, max-age=86400');
+      }
       if (!same(req.headers['x-panel-token'], token)) throw new PanelError('Panel anahtarı geçersiz', 401);
       if (req.method === 'GET' && url.pathname === '/api/state') return reply(200, await state());
       if (req.method === 'GET' && url.pathname === '/api/models') {
-        return reply(200, await byTool.get('opencode')?.models?.() ?? []);
+        return reply(200, await source.models());
       }
       if (req.method === 'GET' && url.pathname === '/api/messages') {
-        const [adapter, session] = await find(url.searchParams.get('key'));
-        return reply(200, await adapter.messages(session));
+        return reply(200, await source.messages(await find(url.searchParams.get('id'))));
       }
       const name = url.pathname.replace('/api/', '');
       if (req.method === 'POST' && Object.hasOwn(actions, name)) {
         const result = await actions[name](await readBody(req));
         state.clear();
-        return reply(200, { ok: true, ...(result && typeof result === 'object' ? { message: result.message, id: result.id } : {}) });
+        return reply(200, { ok: true, ...result });
       }
       throw new PanelError('Bulunamadı', 404);
     } catch (error) {
