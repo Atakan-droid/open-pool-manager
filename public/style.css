@@ -132,6 +132,8 @@ textarea { resize: vertical; }
 .search { position: relative; margin: 16px 4px 4px; }
 .search .icon { position: absolute; left: 11px; top: 12px; color: var(--muted); pointer-events: none; }
 .search input { padding-left: 35px; }
+.list-filters { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; margin: 6px 4px 0; }
+.list-filters select { min-width: 0; height: 34px; padding: 5px 7px; font-size: 12px; }
 #list h3 { margin: 0; padding: 14px 4px 6px; display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
 .item { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; width: 100%; padding: 8px; border: 1px solid transparent; background: none; text-align: left; white-space: normal; }
 .item[aria-current=true] { background: var(--raise-2); border-color: var(--accent); }

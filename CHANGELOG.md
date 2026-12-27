@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 — 2026-12-27
+
+### Added
+
+- Oturum listesi için durum filtresi
+- Sağlayıcı/model oturum filtresi
+- Sabit ve sub-agent oturum türü filtresi
+- Oturum aramasında provider/model/agent/activity eşleşmesi
+
 ## 0.6.0 — 2026-12-27
 
 ### Added

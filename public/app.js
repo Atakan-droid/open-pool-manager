@@ -288,10 +288,16 @@ async function removeProject(project) {
 
 function visible() {
   const words = $('search').value.toLocaleLowerCase('tr').split(/\s+/).filter(Boolean);
+  const status = $('filter-status').value;
+  const provider = $('filter-provider').value;
+  const kind = $('filter-kind').value;
   return projects.filter((p) => !filter.size || filter.has(p.id)).flatMap((p) => p.sessions.map((s) => ({ ...s, project: p.label })))
     .filter((s) => {
       const text = [s.title, s.project, s.model, s.provider, s.agent, s.activity].join(' ').toLocaleLowerCase('tr');
-      return words.every((w) => text.includes(w));
+      return words.every((w) => text.includes(w))
+        && (!status || s.status === status)
+        && (!provider || s.provider === provider)
+        && (!kind || (kind === 'pinned' ? pinned.has(s.id) : Boolean(s.parentID)));
     });
 }
 
@@ -310,8 +316,14 @@ function groups(rows) {
 }
 
 function renderList() {
+  const providers = [...new Set(sessions.map((session) => session.provider).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const providerSelect = $('filter-provider');
+  if (providers.join('|') !== providerSelect.dataset.providers) {
+    providerSelect.dataset.providers = providers.join('|');
+    providerSelect.replaceChildren(el('option', { value: '' }, 'Tüm sağlayıcılar'), ...providers.map((name) => el('option', { value: name }, name)));
+  }
   const rows = visible().sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || b.updatedAt - a.updatedAt);
-  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded, projects.length]);
+  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded, projects.length, $('search').value, $('filter-status').value, $('filter-provider').value, $('filter-kind').value]);
   if (signature === listSignature) return;
   listSignature = signature;
   const focused = document.activeElement?.dataset?.id;
@@ -800,6 +812,9 @@ for (const button of document.querySelectorAll('[data-close]')) button.addEventL
 
 $('all').addEventListener('click', () => { filter.clear(); store.write('panel-filter', []); render(); });
 $('search').addEventListener('input', renderList);
+$('filter-status').addEventListener('change', renderList);
+$('filter-provider').addEventListener('change', renderList);
+$('filter-kind').addEventListener('change', renderList);
 $('fit').addEventListener('click', () => { if (selected) close(); else universe?.fit(); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && selected && !document.querySelector('dialog[open]')) close();

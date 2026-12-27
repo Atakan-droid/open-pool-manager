@@ -20,7 +20,7 @@ Open Pool Manager'ı oturum izleme panelinden, çalışan işleri, maliyetleri, 
 - Son kullanılan oturumları öne çıkarma
 - Seçili öğeye klavye ile odaklanma
 
-### 3. Gelişmiş arama ve filtreleme
+### 3. Gelişmiş arama ve filtreleme — uygulandı
 
 - Provider, model, status, agent, proje ve tarih filtreleri
 - Çalışan, bekleyen, hatalı, sabit, sona ermiş ve sub-agent filtreleri

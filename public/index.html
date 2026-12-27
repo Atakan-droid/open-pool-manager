@@ -44,6 +44,24 @@
           <svg class="icon"><use href="/icons.svg#search"/></svg>
           <input id="search" type="search" placeholder="Oturum, model veya ajan ara" aria-label="Oturum ara">
         </div>
+        <div class="list-filters">
+          <select id="filter-status" aria-label="Durum filtresi">
+            <option value="">Tüm durumlar</option>
+            <option value="running">Çalışıyor</option>
+            <option value="waiting">Sizi bekliyor</option>
+            <option value="done">Yeni bitti</option>
+            <option value="failed">Hata</option>
+            <option value="idle">Boşta</option>
+          </select>
+          <select id="filter-provider" aria-label="Sağlayıcı filtresi">
+            <option value="">Tüm sağlayıcılar</option>
+          </select>
+          <select id="filter-kind" aria-label="Oturum türü">
+            <option value="">Tüm oturumlar</option>
+            <option value="pinned">Sabit</option>
+            <option value="subagent">Sub-agent</option>
+          </select>
+        </div>
         <div id="list"></div>
       </section>
     </div>
