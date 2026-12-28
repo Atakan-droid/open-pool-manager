@@ -1,5 +1,17 @@
 # Changelog
 
+## Yayımlanmamış
+
+- Tarifler sekmesi, YAML çalıştırıcısı, canlı adım günlükleri, onay/ret, iptal ve yerel çalışma geçmişi eklendi.
+
+- Varsayılan 30 günlük geçmiş sınırı eklendi. Aktif, bekleyen ve sabitlenen oturumlar korunuyor.
+- Model seçimi OpenCode oturumuna kaydediliyor.
+- Bildirimlere ses efektleri, ses seviyesi ve önizleme eklendi.
+
+- Sol panel Oturumlar, Projeler ve Plan sekmelerine ayrıldı. Son sekme hatırlanıyor.
+- Oturumlar ve Plan için ortak proje seçici, açılır oturum filtreleri ve mobil panel genişletme düğmesi eklendi.
+- Önceki oturumlar ana aramaya dahil edildi. Eşleşmeler doğrudan listeleniyor.
+
 ## 0.12.0 — 2026-12-27
 
 ### Added

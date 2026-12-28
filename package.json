@@ -14,7 +14,8 @@
     "icons": "node tool/build-icons.mjs"
   },
   "dependencies": {
-    "three": "^0.188.0"
+    "three": "^0.188.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "lucide-static": "^1.96.0"

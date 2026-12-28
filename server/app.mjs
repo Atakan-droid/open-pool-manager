@@ -6,6 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { PanelError, cached, which } from './util.mjs';
+import { workflowRoutes } from './workflows/routes.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const three = fileURLToPath(new URL('../node_modules/three/', import.meta.url));
@@ -22,6 +23,8 @@ const VENDOR = {
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', JS],
+  '/recipes.js': ['recipes.js', JS],
+  '/workflow-view.js': ['workflow-view.js', JS],
   '/universe.js': ['universe.js', JS],
   '/projects.js': ['projects.js', JS],
   '/schedules.js': ['schedules.js', JS],
@@ -86,7 +89,8 @@ const isPaths = (value) => Array.isArray(value) && value.length <= 500 && value.
  * `settings` is the file that remembers which projects the user added or removed.
  * `next` keeps each project's queue of next work: findProject, list, claim, handOver, release and finish.
  */
-export function createApp({ source, token, port, settings, limits = async () => [], terminal = openTerminal, next = null }) {
+export function createApp({ source, token, port, settings, limits = async () => [], terminal = openTerminal, next = null, workflows }) {
+  const workflow = workflowRoutes({ source, readBody, ...workflows });
   let sessions = new Map();
 
   const loadProjects = async () => {
@@ -223,6 +227,12 @@ export function createApp({ source, token, port, settings, limits = async () => 
   };
 
   const actions = {
+    async model({ id, provider, model }) {
+      if (!provider || !model) throw new PanelError('Sağlayıcı ve model seçin');
+      checkModel(provider, model);
+      const session = await find(id);
+      await source.setModel(session, provider, model);
+    },
     prompt: async ({ id, text, provider, model }) => {
       checkModel(provider, model);
       void await source.prompt(await find(id), needText(text), provider && model ? { provider, id: model } : null);
@@ -321,6 +331,7 @@ export function createApp({ source, token, port, settings, limits = async () => 
       // The Host check blocks DNS rebinding; the token blocks other local pages and users.
       if (!hosts.has(req.headers.host)) throw new PanelError('Geçersiz adres', 403);
       const url = new URL(req.url, `http://${req.headers.host}`);
+      if (req.method === 'GET' && url.pathname === '/health') return reply(200, { ok: true });
       if (req.method === 'GET' && Object.hasOwn(FILES, url.pathname)) {
         const [name, type] = FILES[url.pathname];
         return reply(200, await readFile(join(publicDir, name)), type);
@@ -330,6 +341,7 @@ export function createApp({ source, token, port, settings, limits = async () => 
         return reply(200, edit(await readFile(path, 'utf8')), JS, 'private, max-age=86400');
       }
       if (!same(req.headers['x-panel-token'], token)) throw new PanelError('Panel anahtarı geçersiz', 401);
+      if (/^\/api\/(?:recipes|runs)(?:\/|$)/.test(url.pathname)) return await workflow(req, res, url.pathname, reply);
       if (req.method === 'GET' && url.pathname === '/api/state') return reply(200, { ...await state(), projects: await loadProjects() });
       if (req.method === 'GET' && url.pathname === '/api/models') {
         return reply(200, await source.models());
@@ -355,6 +367,18 @@ export function createApp({ source, token, port, settings, limits = async () => 
         if (!next) return reply(200, { linked: false, project: null, tasks: [] });
         const queue = await queueOf(url.searchParams.get('cwd'));
         return reply(200, { linked: true, project: queue?.name || null, tasks: queue ? next.list(queue) : [] });
+      }
+      // Open-task counts per folder, so the project list can show a badge without loading each queue.
+      if (req.method === 'POST' && url.pathname === '/api/next/counts') {
+        if (!next) return reply(200, {});
+        const { cwds } = await readBody(req);
+        if (!isPaths(cwds)) throw new PanelError('Geçersiz klasör listesi');
+        const counts = {};
+        // `list` answers only the open items, so its length is the count the badge shows.
+        await Promise.all(cwds.map(async (cwd) => {
+          try { const queue = await queueOf(cwd); counts[cwd] = queue ? next.list(queue).length : 0; } catch { counts[cwd] = null; }
+        }));
+        return reply(200, counts);
       }
       if (req.method === 'GET' && url.pathname === '/api/last-prompt') {
         return reply(200, { prompt: await source.lastPrompt(await find(url.searchParams.get('id'))) });

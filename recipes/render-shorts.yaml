@@ -1,0 +1,13 @@
+id: render-shorts
+title: Shorts videosu oluştur
+cwd: D:/Projects/vibe/short-stories
+steps:
+  - id: qa
+    type: shell
+    run: [.venv-tts/Scripts/python.exe, scripts/qa_story.py, "$STORY_ID"]
+  - id: confirm
+    type: approval
+    message: Senaryo onaylandı ve render/qa altındaki kareler kontrol edildi mi? Mevcut MP4 üzerine yazılabilir.
+  - id: render
+    type: shell
+    run: [python, scripts/render_story.py, "$STORY_ID"]

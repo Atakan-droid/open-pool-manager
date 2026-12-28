@@ -1,9 +1,10 @@
 // Session text is untrusted output, so it only ever reaches the page through text nodes.
-import { folderName, groupProjects, projectId, sessionNeedsAlert } from '/projects.js';
+import { folderName, groupProjects, inboxPriority, matchesSession, projectId, recentSessions, sessionNeedsAlert } from '/projects.js';
 import { buildAnswer, visibleFields } from '/forms.js';
 import { news } from '/notices.js';
 import { DAYS, buildTrigger, describeTrigger, projectOfSchedule } from '/schedules.js';
 import { Universe } from '/universe.js';
+import { recipesPage } from '/recipes.js';
 
 const $ = (id) => document.getElementById(id);
 const STATUS = { running: 'Çalışıyor', waiting: 'Sizi bekliyor', failed: 'Hata verdi', done: 'Yeni bitti', idle: 'Boşta' };
@@ -64,6 +65,7 @@ let added = [];
 let hidden = [];
 let projectEdits = 0;
 
+let allSessions = [];
 let sessions = [];
 let schedules = []; // null when OpenCode could not list them
 let previous = null;
@@ -89,7 +91,10 @@ const sessionMeta = store.read('panel-session-meta', {});
 const limitHealth = store.read('panel-limit-health', {});
 const fallbackModels = store.read('panel-fallback-models', {});
 const templates = store.read('panel-session-templates', []);
-const sessionModels = new Map();
+const historyDays = $('history-days');
+historyDays.value = String(store.read('panel-history-days', 30));
+if (!historyDays.value) historyDays.value = '30';
+const sessionFilters = document.querySelectorAll('#session-filters > select');
 const questions = new Map(); // form id -> its node, so polling never clears a half-written answer
 
 let universe = null;
@@ -103,21 +108,11 @@ function applyPanelSizes() {
   panelSizes.detail = Math.max(420, Math.min(760, panelSizes.detail));
   document.documentElement.style.setProperty('--nav-width', `${panelSizes.nav}px`);
   document.documentElement.style.setProperty('--detail-width', `${panelSizes.detail}px`);
-  if (innerWidth > 760) {
-    $('nav').style.width = `${panelSizes.nav}px`;
-    $('detail').style.width = `${panelSizes.detail}px`;
-  } else {
-    $('nav').style.removeProperty('width');
-    $('detail').style.removeProperty('width');
-  }
   $('nav-width-value').textContent = `${panelSizes.nav} px`;
   $('detail-width-value').textContent = `${panelSizes.detail} px`;
   $('nav-width').value = panelSizes.nav;
   $('detail-width').value = panelSizes.detail;
-  requestAnimationFrame(() => {
-    insets();
-    addEventListener('resize', insets, { once: true });
-  });
+  requestAnimationFrame(insets);
 }
 
 $('panel-size-open').addEventListener('click', () => {
@@ -272,6 +267,38 @@ function markdown(text) {
 
 /* Projeler */
 
+const workspaceTabs = [...document.querySelectorAll('.workspace-tabs [role="tab"]')];
+const workflows = recipesPage({ request, token, toast });
+function switchTab(tab, focus = true) {
+  if (tab.getAttribute('aria-selected') !== 'true') $('nav').scrollTop = 0;
+  for (const button of workspaceTabs) {
+    const active = button === tab;
+    button.tabIndex = active ? 0 : -1;
+    button.setAttribute('aria-selected', String(active));
+    $(button.getAttribute('aria-controls')).hidden = !active;
+  }
+  document.querySelector('.project-scope').hidden = tab === $('projects-tab') || tab === $('recipes-tab');
+  workflows.visible(tab === $('recipes-tab'));
+  store.write('panel-workspace-tab', tab.id);
+  if (focus) tab.focus();
+}
+
+for (const [index, tab] of workspaceTabs.entries()) {
+  tab.addEventListener('click', () => switchTab(tab));
+  tab.addEventListener('keydown', (event) => {
+    const count = workspaceTabs.length;
+    const target = {
+      ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count,
+      Home: 0, End: count - 1,
+    }[event.key];
+    if (!Number.isInteger(target)) return;
+    event.preventDefault();
+    switchTab(workspaceTabs[target]);
+  });
+}
+const savedTab = store.read('panel-workspace-tab', '');
+switchTab(workspaceTabs.find((tab) => tab.id === savedTab) || workspaceTabs[0], false);
+
 function toggleProject(id) {
   if (filter.has(id)) filter.delete(id);
   else filter.add(id);
@@ -297,15 +324,27 @@ function sun(color) {
 
 function renderProjects() {
   const count = (p, status) => p.sessions.filter((s) => s.status === status).length;
-  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting'), count(p, 'done')]), [...filter], removed.map((p) => [p.id, p.label, p.sessions.length, count(p, 'waiting')])]);
+  const signature = JSON.stringify([projects.map((p) => [p.id, p.label, p.color, p.added, p.sessions.length, count(p, 'running'), count(p, 'waiting'), count(p, 'done'), nextCounts[p.cwd] ?? null]), [...filter], removed.map((p) => [p.id, p.label, p.sessions.length, count(p, 'waiting')])]);
   if (signature === projectSignature) return;
   projectSignature = signature;
   $('all').hidden = !filter.size;
+  const scope = $('scope');
+  scope.replaceChildren(new Option('Tüm projeler', ''), ...projects.map((p) => new Option(p.label, p.id)));
+  if (filter.size > 1) {
+    const many = new Option(`${filter.size} proje seçili`, '', false, true);
+    many.disabled = true;
+    scope.add(many);
+    many.selected = true;
+  } else {
+    scope.value = chosenProject()?.id || '';
+  }
+  $('projects-title').textContent = `Projeler (${projects.length})`;
   const focused = document.activeElement?.dataset?.project;
   $('projects').replaceChildren(...projects.map((p) => {
     const running = count(p, 'running');
     const done = count(p, 'done');
     const waiting = count(p, 'waiting');
+    const todo = nextCounts[p.cwd];
     const on = filter.has(p.id);
     return el('div', { class: `project${on ? ' on' : filter.size ? ' off' : ''}`, title: p.cwd },
       el('button', { type: 'button', class: 'pick', 'aria-pressed': String(on), 'data-project': p.id, onclick: () => openProject(p) },
@@ -314,6 +353,7 @@ function renderProjects() {
         waiting > 0 && el('span', { class: 'badge waiting', title: `${waiting} oturum sizi bekliyor` }, icon('hourglass'), String(waiting)),
         done > 0 && el('span', { class: 'badge done', title: `${done} yeni biten iş` }, icon('circle-check'), String(done)),
         running > 0 && el('span', { class: 'badge running', title: `${running} oturum çalışıyor` }, icon('sparkles'), String(running)),
+        todo > 0 && el('span', { class: 'badge todo', title: `${todo} iş sırada` }, icon('list-checks'), String(todo)),
         el('span', { class: 'count', title: `${p.sessions.length} oturum` }, String(p.sessions.length))),
       el('button', { type: 'button', class: 'drop', title: 'Panelden kaldır (oturumlar silinmez)', 'aria-label': `${p.label} projesini kaldır`, onclick: () => removeProject(p) }, icon('x')));
   }));
@@ -347,7 +387,24 @@ async function restoreProject(project) {
 let selectedProjectId = null;
 let nextWork = { id: null, tasks: [] };
 let nextSignature = '';
+let nextCounts = {}; // project cwd -> open task count, the badge on each project row
+let nextCountsAt = 0;
+let nextCountsKey = '';
 const chosenProject = () => (filter.size === 1 ? projects.find((p) => filter.has(p.id)) : null);
+
+/** The badge counts arrive as one batched read, refreshed when the project set changes or every 30s. */
+async function loadNextCounts() {
+  const cwds = [...new Set(projects.map((p) => p.cwd))];
+  if (!cwds.length) return;
+  const key = cwds.join('|');
+  if (key === nextCountsKey && Date.now() - nextCountsAt < 30000) return;
+  nextCountsKey = key;
+  nextCountsAt = Date.now();
+  try {
+    nextCounts = await request('/api/next/counts', { cwds });
+    renderProjects();
+  } catch { /* the badge is optional; the next refresh tries again */ }
+}
 
 async function loadNext() {
   const project = chosenProject();
@@ -363,6 +420,7 @@ function renderNext() {
   const project = chosenProject();
   selectedProjectId = project?.id || null;
   $('project-plan').hidden = !project;
+  $('plan-hint').hidden = Boolean(project);
   if (!project) return;
   if (nextWork.id !== project.id) {
     nextWork = { id: project.id, loading: true, tasks: [] };
@@ -402,6 +460,8 @@ async function openProject(project) {
   filter.add(project.id);
   store.write('panel-filter', [...filter]);
   render();
+  switchTab($('sessions-tab'));
+  $('list').scrollTop = 0;
   universe?.focusProject(project.id);
 }
 
@@ -589,14 +649,13 @@ $('schedule-form').addEventListener('submit', (event) => {
 /* Oturum listesi */
 
 function visible() {
-  const words = $('search').value.toLocaleLowerCase('tr').split(/\s+/).filter(Boolean);
+  const query = $('search').value;
   const status = $('filter-status').value;
   const provider = $('filter-provider').value;
   const kind = $('filter-kind').value;
   return projects.filter((p) => !filter.size || filter.has(p.id)).flatMap((p) => p.sessions.map((s) => ({ ...s, project: p.label })))
     .filter((s) => {
-      const text = [s.title, s.project, s.model, s.provider, s.agent, s.activity].join(' ').toLocaleLowerCase('tr');
-      return words.every((w) => text.includes(w))
+      return matchesSession(s, s.project, sessionMeta[s.id], query)
         && (!status || s.status === status)
         && (!provider || s.provider === provider)
         && (!kind || (kind === 'pinned' ? pinned.has(s.id) : Boolean(s.parentID)));
@@ -608,11 +667,12 @@ function groups(rows) {
   const ids = new Set(rows.map((s) => s.id));
   const recent = (a, b) => b.updatedAt - a.updatedAt;
   const flat = (s, depth) => [{ s, depth }, ...rows.filter((c) => c.parentID === s.id).sort(recent).flatMap((c) => flat(c, depth + 1))];
-  const out = { waiting: [], running: [], fresh: [], rest: [] };
+  const out = { waiting: [], running: [], failed: [], fresh: [], rest: [] };
   for (const root of rows.filter((s) => !ids.has(s.parentID)).sort(recent)) {
     const tree = flat(root, 0);
     const has = (status) => tree.some((t) => t.s.status === status);
-    out[has('waiting') ? 'waiting' : has('running') ? 'running' : root.unseen ? 'fresh' : 'rest'].push(...tree);
+    const failed = tree.some(({ s }) => s.status === 'failed' && (s.unseen || $('filter-status').value === 'failed'));
+    out[has('waiting') ? 'waiting' : has('running') ? 'running' : failed ? 'failed' : root.unseen ? 'fresh' : 'rest'].push(...tree);
   }
   return out;
 }
@@ -622,14 +682,22 @@ function renderList() {
   const providerSelect = $('filter-provider');
   if (providers.join('|') !== providerSelect.dataset.providers) {
     providerSelect.dataset.providers = providers.join('|');
-    providerSelect.replaceChildren(el('option', { value: '' }, 'Tüm sağlayıcılar'), ...providers.map((name) => el('option', { value: name }, name)));
+    const previous = providerSelect.value;
+    providerSelect.replaceChildren(el('option', { value: '' }, 'Sağlayıcı'), ...providers.map((name) => el('option', { value: name }, name)));
+    if (providers.includes(previous)) providerSelect.value = previous;
   }
   const rows = visible().sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || b.updatedAt - a.updatedAt);
-  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.activity, s.action, s.project, s.model, timeOf(s)]), selected, loaded, projects.length, $('search').value, $('filter-status').value, $('filter-provider').value, $('filter-kind').value, store.read('panel-previous-query', '')]);
+  const criteria = [...sessionFilters].map((select) => select.value);
+  const filterCount = criteria.filter(Boolean).length;
+  const searching = filterCount > 0 || Boolean($('search').value);
+  const signature = JSON.stringify([rows.map((s) => [s.id, s.title, s.status, s.unseen, s.activity, s.action, s.project, s.model, timeOf(s), sessionMeta[s.id], pinned.has(s.id)]), selected, loaded, projects.length, $('search').value, criteria]);
   if (signature === listSignature) return;
   listSignature = signature;
+  $('result-count').textContent = `${rows.length} oturum`;
+  $('toggle-filters').querySelector('span').textContent = filterCount ? `Filtreler (${filterCount})` : 'Filtreler';
+  $('reset-search').hidden = !searching;
   const focused = document.activeElement?.dataset?.id;
-  const { waiting, running, fresh, rest } = groups(rows);
+  const { waiting, running, failed, fresh, rest } = groups(rows);
   const roots = (list) => list.filter((t) => !t.depth).length;
   const seeAll = el('button', { type: 'button', class: 'link', onclick: () => markViewed(fresh.map((t) => t.s)) }, 'Tümünü gördüm');
   const section = (title, list, extra) => (list.length ? [title ? el('h3', {}, `${title} (${roots(list)})`, extra) : null, ...list.map(({ s, depth }) => el('button', {
@@ -641,22 +709,14 @@ function renderList() {
     el('span', { class: 'meta' }, [s.project, s.agent, s.model].filter(Boolean).join(', ')),
     s.live && s.activity && el('span', { class: 'doing' }, s.activity)),
   el('span', { class: 'time' }, timeOf(s))))] : []);
-  const previousQuery = store.read('panel-previous-query', '');
-  const previousFiltered = rest.filter(({ s }) => {
-    const text = [s.title, s.project, s.model, s.provider, s.agent, s.activity].join(' ').toLocaleLowerCase('tr');
-    return !previousQuery.trim() || previousQuery.toLocaleLowerCase('tr').split(/\s+/).every((word) => text.includes(word));
-  });
-  const previousRows = rest.length ? [el('details', { class: 'previous-sessions', open: store.read('panel-previous-open', false), ontoggle: (event) => store.write('panel-previous-open', event.currentTarget.open) },
-    el('summary', {}, el('span', {}, 'Önceki oturumlar'), el('b', {}, String(roots(previousFiltered)))),
-    el('div', { class: 'previous-session-tools' }, el('input', { type: 'search', value: previousQuery, placeholder: 'Önceki oturum ara', 'aria-label': 'Önceki oturum ara', oninput: (event) => { store.write('panel-previous-query', event.currentTarget.value); listSignature = ''; renderList(); } })),
-    el('div', { class: 'previous-sessions-list' }, ...section('', previousFiltered)))] : [];
-  const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Yeni bitti', fresh, seeAll), ...previousRows];
+  const previousRows = searching ? section('Önceki oturumlar', rest) : rest.length ? [el('details', { class: 'previous-sessions', open: store.read('panel-previous-open', false), ontoggle: (event) => store.write('panel-previous-open', event.currentTarget.open) },
+    el('summary', {}, el('span', {}, 'Önceki oturumlar'), el('b', {}, String(roots(rest)))),
+    el('div', { class: 'previous-sessions-list' }, ...section('', rest)))] : [];
+  const nodes = [...section('Sizi bekliyor', waiting), ...section('Çalışıyor', running), ...section('Hata verdi', failed), ...section('Yeni bitti', fresh, seeAll), ...previousRows];
   $('list').replaceChildren(...(nodes.length ? nodes : [el('p', { class: 'empty' },
-    !loaded ? 'Oturumlar yükleniyor…' : !projects.length ? 'Evren boş. İzlemek istediğiniz projenin klasörünü ekleyin.' : $('search').value ? 'Aramanıza uyan oturum yok.' : 'Bu projede henüz oturum yok. “Yeni oturum” ile başlatabilirsiniz.',
+    !loaded ? 'Oturumlar yükleniyor…' : !projects.length ? 'İzlemek istediğiniz projenin klasörünü ekleyin.' : searching ? 'Bu filtrelere uyan oturum yok.' : 'Henüz oturum yok. “Yeni oturum” ile başlatabilirsiniz.',
     loaded && !projects.length && el('div', {}, el('button', { type: 'button', onclick: () => $('add').click() }, icon('folder-plus'), 'Proje ekle')))]));
   if (focused) $('list').querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
-  const count = projects.flatMap((p) => p.sessions).filter((s) => s.status === 'waiting' || s.unseen).length;
-  document.title = count ? `(${count}) Agent Panel` : 'Agent Panel';
 }
 
 /* Seçili oturum */
@@ -716,10 +776,10 @@ async function send(id, box) {
   const text = box.value.trim();
   if (!text || box.disabled) return;
   box.disabled = true;
-  const modelChoice = sessionModels.get(id);
-  const sent = await act('prompt', { id, text, ...(modelChoice ? modelChoice : {}) }, 'Komut gönderildi');
+  const sent = await act('prompt', { id, text }, 'Komut gönderildi');
   box.disabled = false;
   if (sent) {
+    playEffect('send');
     box.value = '';
     drafts.delete(id);
     setTimeout(loadMessages, 500);
@@ -741,12 +801,17 @@ async function openSessionModel(session, fallback = false) {
   if (!models.length) {
     try { models = await request('/api/models'); } catch (error) { return toast(error.message, true); }
   }
+  if (!models.length) return toast('Kullanılabilir model bulunamadı', true);
+  const choice = (fallback && fallbackModels[session.id]) || session;
+  $('model-info').textContent = fallback ? 'Bu model yalnızca “Tekrar dene” ile kullanılır.' : 'Değişiklik OpenCode’a kaydedilir ve sonraki model çağrısında uygulanır.';
+  $('model-save').textContent = fallback ? 'Yedek modeli kaydet' : 'Modeli değiştir';
+  $('model-error').textContent = '';
   const providers = [...new Set(models.map((m) => m.provider))].sort((a, b) => a.localeCompare(b));
-  $('model-provider').replaceChildren(...providers.map((provider) => el('option', { value: provider, selected: provider === session.provider }, provider)));
+  $('model-provider').replaceChildren(...providers.map((provider) => el('option', { value: provider, selected: provider === choice.provider }, provider)));
   const fill = () => {
     const provider = $('model-provider').value;
     const options = models.filter((m) => m.provider === provider);
-    $('model-model').replaceChildren(...options.map((model) => el('option', { value: model.id, selected: model.id === session.model }, model.name || model.id)));
+    $('model-model').replaceChildren(...options.map((model) => el('option', { value: model.id, selected: model.id === choice.model }, model.name || model.id)));
   };
   fill();
   $('model-provider').onchange = fill;
@@ -843,7 +908,7 @@ function renderDetail() {
     if (selected && loaded) { close(); toast('Seçili oturum artık yok'); }
     return;
   }
-  const signature = JSON.stringify([s.id, s.title, s.status, s.live, s.approvals, s.forms.map((f) => f.id), s.model, compact.format(s.tokens)]);
+  const signature = JSON.stringify([s.id, s.title, s.status, s.live, s.approvals, s.forms.map((f) => f.id), s.provider, s.model, compact.format(s.tokens)]);
   if (signature === detailSignature) return renderLog();
   detailSignature = signature;
   const focused = document.activeElement?.closest('.question') ? document.activeElement : null;
@@ -867,11 +932,10 @@ function renderDetail() {
           el('button', { type: 'button', class: 'icon-only', title: 'Oturum workspace', onclick: () => openWorkspace(s) }, icon('bot')),
           el('button', { type: 'button', class: 'icon-only', title: 'Kapat', 'aria-label': 'Oturum panelini kapat', onclick: close }, icon('x')))),
       el('div', { class: 'model-switcher', 'aria-label': 'Oturum modeli' },
-        el('button', { type: 'button', class: 'model-select-button', title: 'Modeli değiştir', onclick: () => openSessionModel(s) }, icon('sparkles'), el('span', {}, (() => { const choice = sessionModels.get(s.id); return choice ? `${choice.provider}/${choice.model}` : ([s.provider, s.model].filter(Boolean).join(' / ') || 'Model seç'); })()))),
+        el('button', { type: 'button', class: 'model-select-button', title: 'Modeli değiştir', onclick: () => openSessionModel(s) }, icon('sparkles'), el('span', {}, [s.provider, s.model].filter(Boolean).join(' / ') || 'Model seç'))),
       el('div', { class: 'facts' },
         fact('folder', s.cwd, 'Klasör'),
         fact('bot', s.agent, 'Ajan'),
-        fact('sparkles', [s.provider, s.model].filter(Boolean).join('/'), 'Model'),
         fact('orbit', s.tokens ? `${compact.format(s.tokens)} token` : null, 'Önbellek dahil toplam'),
         fact('coins', s.cost ? `$${s.cost.toFixed(s.cost < 1 ? 3 : 2)}` : null, 'Maliyet')),
       el('div', { class: 'row' },
@@ -961,39 +1025,96 @@ async function loadMessages() {
   }
 }
 
-function renderPalette() {
+let paletteView = 'all';
+let paletteSignature = '';
+
+function highlightOption(option) {
+  const list = $('palette-results');
+  list.querySelector('[aria-selected=true]')?.setAttribute('aria-selected', 'false');
+  option?.setAttribute('aria-selected', 'true');
+  if (option) {
+    $('palette-search').setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({ block: 'nearest' });
+  } else $('palette-search').removeAttribute('aria-activedescendant');
+}
+
+function renderPalette(reset = false) {
   const query = $('palette-search').value.toLocaleLowerCase('tr').trim();
   const items = [];
   for (const project of projects) {
-    if (!query || `${project.label} proje`.toLocaleLowerCase('tr').includes(query)) {
-      items.push(el('button', { type: 'button', class: 'palette-item', role: 'option', onclick: () => { $('palette').close(); openProject(project); } },
-        el('span', { class: 'palette-icon project' }, icon('folder')),
-        el('span', {}, el('b', {}, project.label), el('small', {}, 'Proje'))));
+    if (paletteView === 'all' && `${project.label} proje`.toLocaleLowerCase('tr').includes(query)) {
+      items.push({ key: `p:${project.id}`, title: project.label, detail: 'Proje', glyph: 'folder', status: 'project', project });
+    }
+    for (const s of project.sessions) {
+      if (paletteView === 'inbox' && !inboxPriority(s)) continue;
+      if (paletteView === 'satellite' && !s.parentID) continue;
+      if (['waiting', 'running'].includes(paletteView) && s.status !== paletteView) continue;
+      const meta = sessionMeta[s.id];
+      if (!matchesSession(s, project.label, meta, query)) continue;
+      const state = s.approvals.length ? 'İzin bekliyor' : s.forms.length ? 'Soru var' : STATUS[s.status];
+      items.push({ key: `s:${s.id}`, title: meta?.title || s.title, status: s.status, glyph: statusIcon(s), session: s,
+        detail: [state, project.label, timeOf(s), s.model].filter(Boolean).join(' · ') });
     }
   }
-  for (const session of sessions) {
-    const sessionProject = projectOf(session.id)?.label || '';
-    const text = [session.title, sessionProject, session.provider, session.model, session.agent].filter(Boolean).join(' ').toLocaleLowerCase('tr');
-    if (!query || text.includes(query)) {
-      items.push(el('button', { type: 'button', class: 'palette-item', role: 'option', onclick: () => { $('palette').close(); select(session.id); } },
-        el('span', { class: `palette-icon ${session.status}` }, icon(statusIcon(session))),
-        el('span', {}, el('b', {}, session.title), el('small', {}, [sessionProject, session.model].filter(Boolean).join(' · ')))));
-    }
-  }
-  $('palette-results').replaceChildren(...items.slice(0, 30));
+  if (paletteView !== 'all') items.sort(({ session: a }, { session: b }) =>
+    (paletteView === 'inbox' && inboxPriority(a) - inboxPriority(b)) || b.updatedAt - a.updatedAt);
+  const signature = JSON.stringify(items.map(({ key, title, detail, glyph, status }) => [key, title, detail, glyph, status]));
+  if (!reset && signature === paletteSignature) return;
+  paletteSignature = signature;
+  const list = $('palette-results');
+  const active = !reset && list.querySelector('[aria-selected=true]')?.dataset.key;
+  const options = items.map((item, index) => el('button', {
+    type: 'button', id: `option-${index}`, class: 'palette-item', role: 'option', tabindex: '-1', 'data-key': item.key,
+    onclick: () => {
+      $('palette').close();
+      if (item.project) openProject(projects.find((p) => p.id === item.project.id));
+      else select(item.session.id);
+    },
+  }, el('span', { class: `palette-icon ${item.status}` }, icon(item.glyph)),
+  el('span', {}, el('b', {}, item.title), el('small', {}, item.detail))));
+  list.replaceChildren(...(options.length ? options : [el('p', { class: 'empty' },
+    query ? 'Eşleşme bulunamadı.' : paletteView === 'inbox' ? 'Bekleyen istek veya okunmamış sonuç yok.' : 'Bu görünümde oturum yok.')]));
+  highlightOption(options.find((node) => node.dataset.key === active) || options[0]);
 }
 
-$('palette-search').addEventListener('input', renderPalette);
+function openPalette(view) {
+  paletteView = view;
+  if (!$('palette').open) {
+    $('palette-search').value = '';
+    $('palette').showModal();
+  }
+  for (const button of $('palette-views').children) button.setAttribute('aria-pressed', String(button.dataset.view === view));
+  renderPalette(true);
+  $('palette-search').focus();
+}
+
+$('inbox').onclick = () => openPalette('inbox');
+$('quick-open').onclick = () => openPalette('all');
+$('palette-close').onclick = () => $('palette').close();
+for (const button of document.querySelectorAll('button[data-view]')) button.onclick = () => openPalette(button.dataset.view);
+$('palette-search').addEventListener('input', () => renderPalette(true));
+$('palette-search').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    $('palette-form').requestSubmit();
+    return;
+  }
+  if (!['ArrowUp', 'ArrowDown'].includes(event.key) || event.isComposing) return;
+  event.preventDefault();
+  const list = $('palette-results');
+  const active = list.querySelector('[aria-selected=true]');
+  if (!active) return;
+  highlightOption(event.key === 'ArrowDown' ? active.nextElementSibling || list.firstElementChild
+    : active.previousElementSibling || list.lastElementChild);
+});
 $('palette-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  $('palette-results').querySelector('button')?.click();
+  $('palette-results').querySelector('[aria-selected=true]')?.click();
 });
 document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === 'k') {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
     event.preventDefault();
-    renderPalette();
-    $('palette').showModal();
-    requestAnimationFrame(() => $('palette-search').focus());
+    openPalette('all');
   }
 });
 
@@ -1144,22 +1265,28 @@ $('model-form').addEventListener('submit', async (event) => {
   const id = $('model-dialog').dataset.sessionId;
   const provider = $('model-provider').value;
   const model = $('model-model').value;
-  if (!id || !provider || !model) return;
+  if (!id || !provider || !model || $('model-save').disabled) return;
+  const fallback = $('model-dialog').dataset.fallback === 'true';
+  $('model-save').disabled = true;
+  $('model-error').textContent = '';
   try {
     const choice = { provider, model };
-    if ($('model-dialog').dataset.fallback === 'true') {
+    if (fallback) {
       fallbackModels[id] = choice;
       store.write('panel-fallback-models', fallbackModels);
     } else {
-      sessionModels.set(id, choice);
+      await request('/api/model', { id, provider, model });
+      const session = sessions.find((s) => s.id === id);
+      if (session) Object.assign(session, choice);
+      render();
     }
-    $('model-dialog').close();
-    toast($('model-dialog').dataset.fallback === 'true'
-      ? `Fallback modeli kaydedildi: ${provider}/${model}`
-      : `Oturum modeli seçildi: ${provider}/${model}`);
-    detailSignature = '';
-    renderDetail();
-  } catch (error) { toast(error.message, true); }
+    if ($('model-dialog').dataset.sessionId === id) $('model-dialog').close();
+    playEffect('done');
+    toast(fallback ? `Yedek model kaydedildi: ${provider}/${model}` : `OpenCode modeli değişti: ${provider}/${model}`);
+  } catch (error) {
+    if ($('model-dialog').open && $('model-dialog').dataset.sessionId === id) $('model-error').textContent = error.message;
+    else toast(error.message, true);
+  } finally { $('model-save').disabled = false; }
 });
 
 $('c-template-save').addEventListener('click', () => {
@@ -1193,11 +1320,46 @@ $('create-form').addEventListener('submit', (event) => {
 });
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
 
-$('all').addEventListener('click', () => { filter.clear(); store.write('panel-filter', []); render(); });
-$('search').addEventListener('input', renderList);
-$('filter-status').addEventListener('change', renderList);
-$('filter-provider').addEventListener('change', renderList);
-$('filter-kind').addEventListener('change', renderList);
+function setScope(id) {
+  filter.clear();
+  if (id) filter.add(id);
+  store.write('panel-filter', [...filter]);
+  if (selected && id && projectOf(selected)?.id !== id) close();
+  render();
+  $('list').scrollTop = $('plan-pane').scrollTop = 0;
+  if (id) universe?.focusProject(id);
+}
+$('scope').addEventListener('change', () => setScope($('scope').value));
+$('all').addEventListener('click', () => { setScope(''); $('scope').focus(); });
+function updateSearch() {
+  renderList();
+  $('list').scrollTop = 0;
+}
+$('search').addEventListener('input', updateSearch);
+$('toggle-filters').addEventListener('click', () => {
+  const filters = $('session-filters');
+  filters.hidden = !filters.hidden;
+  $('toggle-filters').setAttribute('aria-expanded', String(!filters.hidden));
+});
+$('expand-nav').addEventListener('click', () => {
+  const expanded = $('nav').classList.toggle('expanded');
+  $('expand-nav').setAttribute('aria-expanded', String(expanded));
+  $('expand-nav').setAttribute('aria-label', expanded ? 'Paneli daralt' : 'Paneli genişlet');
+});
+historyDays.addEventListener('change', () => {
+  store.write('panel-history-days', Number(historyDays.value));
+  sessions = recentSessions(allSessions, Number(historyDays.value), pinned);
+  if (selected && !current()) close();
+  render();
+  $('list').scrollTop = 0;
+});
+for (const select of sessionFilters) select.addEventListener('change', updateSearch);
+$('reset-search').addEventListener('click', () => {
+  $('search').value = '';
+  for (const select of sessionFilters) select.value = '';
+  updateSearch();
+  $('search').focus();
+});
 $('fit').addEventListener('click', () => { if (selected) close(); else universe?.fit(); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && card.id) return hideCard();
@@ -1287,6 +1449,50 @@ $('notify').addEventListener('click', async () => {
 });
 renderNotify();
 
+// Short UI sounds, generated locally after a user gesture unlocks Web Audio.
+let audio;
+function unlockAudio() {
+  if (!window.AudioContext || notificationSettings.sound === false) return;
+  try {
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+  } catch { /* Sound is optional. */ }
+}
+document.addEventListener('pointerdown', unlockAudio, { passive: true });
+document.addEventListener('keydown', unlockAudio);
+const effects = {
+  send: [320, 680, .09],
+  done: [660, 990, .2],
+  waiting: [980, 580, .25],
+  failed: [230, 95, .28],
+};
+function playEffect(kind, previewVolume) {
+  const preview = previewVolume !== undefined;
+  if (!preview && (notificationSettings.sound === false || inQuietHours())) return;
+  const volume = previewVolume ?? notificationSettings.volume ?? 35;
+  if (!volume) return;
+  try {
+    if (preview && !audio) audio = new AudioContext();
+    if (!audio) return;
+    if (preview && audio.state === 'suspended') audio.resume().catch(() => { $('sound-error').textContent = 'Tarayıcı sesi engelledi.'; });
+    const [start, end, duration] = effects[kind];
+    const now = audio.currentTime;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = kind === 'failed' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(start, now);
+    osc.frequency.exponentialRampToValueAtTime(end, now + duration);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(.0016 * volume, now + .009);
+    gain.gain.exponentialRampToValueAtTime(.0001, now + duration);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(now);
+    osc.stop(now + duration);
+  } catch {
+    if (preview) $('sound-error').textContent = 'Bu tarayıcıda ses çalınamadı.';
+  }
+}
+
 function inQuietHours() {
   const now = new Date();
   const value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -1295,7 +1501,16 @@ function inQuietHours() {
   if (!start || !end) return false;
   return start <= end ? value >= start && value < end : value >= start || value < end;
 }
+$('sound-volume').oninput = () => { $('sound-level').value = `%${$('sound-volume').value}`; };
+$('sound-preview').onclick = () => {
+  $('sound-error').textContent = '';
+  playEffect('done', Number($('sound-volume').value));
+};
 $('notify-settings-open').addEventListener('click', () => {
+  $('sound-error').textContent = '';
+  $('sound-enabled').checked = notificationSettings.sound !== false;
+  $('sound-volume').value = notificationSettings.volume ?? 35;
+  $('sound-volume').oninput();
   $('notify-errors').checked = notificationSettings.errors !== false;
   $('notify-waiting').checked = notificationSettings.waiting !== false;
   $('notify-done').checked = notificationSettings.done !== false;
@@ -1308,6 +1523,9 @@ $('notify-settings-form').addEventListener('submit', (event) => {
   notificationSettings.errors = $('notify-errors').checked;
   notificationSettings.waiting = $('notify-waiting').checked;
   notificationSettings.done = $('notify-done').checked;
+  notificationSettings.sound = $('sound-enabled').checked;
+  notificationSettings.volume = Number($('sound-volume').value);
+  unlockAudio();
   notificationSettings.quietStart = $('notify-quiet-start').value;
   notificationSettings.quietEnd = $('notify-quiet-end').value;
   store.write('panel-notification-settings', notificationSettings);
@@ -1343,22 +1561,23 @@ function captureSnapshot(session) {
 
 const HEADLINE = { done: 'Bitti', failed: 'Hata verdi', waiting: 'Sizi bekliyor' };
 function announce(items) {
+  let alertSound;
   for (const { kind, session: s } of items) {
     const project = projectOf(s.id);
     if (!project) continue; // removed from the panel
     if (kind === 'done' || kind === 'failed') captureSnapshot(s);
+    const enabled = notificationSettings[kind === 'failed' ? 'errors' : kind] !== false;
+    if (enabled && (!alertSound || kind === 'failed' || alertSound === 'done')) alertSound = kind;
     const watching = !document.hidden && document.hasFocus() && selected === s.id;
     if (watching) { markViewed([s]); continue; }
     const headline = `${HEADLINE[kind]}: ${s.title}`;
     toast(headline, kind === 'failed');
-    if (!notifying() || inQuietHours()) continue;
-    if ((kind === 'failed' && notificationSettings.errors === false)
-      || (kind === 'waiting' && notificationSettings.waiting === false)
-      || (kind === 'done' && notificationSettings.done === false)) continue;
+    if (!enabled || !notifying() || inQuietHours()) continue;
     const took = kind === 'waiting' || !s.busySince ? '' : `, ${span(s.finishedAt - s.busySince).replace('şimdi', '1 dakikadan kısa')} sürdü`;
-    const note = new Notification(headline, { body: kind === 'waiting' ? s.activity : `${project.label}${took}`, tag: s.id, renotify: true });
+    const note = new Notification(headline, { body: kind === 'waiting' ? s.activity : `${project.label}${took}`, tag: s.id, renotify: true, silent: true });
     note.onclick = () => { window.focus(); note.close(); select(s.id); };
   }
+  if (alertSound) playEffect(alertSound);
 }
 
 /* Kalan hak */
@@ -1443,6 +1662,11 @@ insets();
 
 function renderSummary() {
   const rows = projects.flatMap((project) => project.sessions);
+  const count = rows.filter(inboxPriority).length;
+  $('inbox-count').textContent = String(count);
+  $('inbox').classList.toggle('pending', count > 0);
+  document.title = count ? `(${count}) Agent Panel` : 'Agent Panel';
+  if ($('palette').open) renderPalette();
   const running = rows.filter((session) => session.status === 'running').length;
   const waiting = rows.filter((session) => session.status === 'waiting').length;
   const satellites = rows.filter((session) => session.parentID).length;
@@ -1479,8 +1703,9 @@ function render() {
 
 /** Shows the new list and tells the user what is worth telling. */
 function changed() {
-  const items = news(previous, sessions);
-  previous = sessions;
+  const items = news(previous, allSessions);
+  previous = allSessions;
+  sessions = recentSessions(allSessions, Number(historyDays.value), pinned);
   render();
   announce(items);
 }
@@ -1489,13 +1714,14 @@ async function refresh() {
   try {
     const edits = projectEdits;
     const state = await request('/api/state');
-    sessions = state.sessions;
+    allSessions = state.sessions;
     schedules = state.schedules;
     if (edits === projectEdits) ({ added, hidden } = state.projects);
     loaded = true;
     refresh.failed = false;
     changed();
     loadNext();
+    loadNextCounts();
   } catch (error) {
     if (error.status === 401) {
       $('list').replaceChildren(el('p', { class: 'empty' }, 'Panel anahtarı yok ya da eski. Paneli “npm start” ile açın.'));
@@ -1534,8 +1760,8 @@ function onChange({ id, key, at, delta, session }) {
     return;
   }
   // No timers here: a hidden page has slow ones, and its notifications must not wait.
-  const rest = sessions.filter((s) => s.id !== id);
-  sessions = session ? [...rest, session] : rest;
+  const rest = allSessions.filter((s) => s.id !== id);
+  allSessions = session ? [...rest, session] : rest;
   changed();
   if (id === selected) loadMessages();
 }

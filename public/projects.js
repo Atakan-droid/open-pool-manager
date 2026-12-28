@@ -8,9 +8,33 @@ export const hash = (text) => {
   return h >>> 0;
 };
 
+/** Keep actionable sessions visible even when their last message is old. */
+export function recentSessions(rows, days, pinned, now = Date.now()) {
+  if (!days) return rows;
+  const cutoff = now - days * 86400000;
+  return rows.filter((s) => s.live || s.status === 'running' || s.status === 'waiting'
+    || pinned.has(s.id) || !s.updatedAt || Math.max(s.updatedAt, s.finishedAt || 0) >= cutoff);
+}
+
 /** The id of a folder's project: the same folder always gives the same id. */
 export const projectId = (path) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLocaleLowerCase('en');
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+
+// A question stays in the inbox until answered. Finished work leaves when viewed.
+export function inboxPriority(s) {
+  if (s.status === 'waiting') return 1;
+  if (!s.unseen || s.status === 'running') return 0;
+  return s.status === 'failed' ? 2 : 3;
+}
+
+// Match Turkish titles and English model identifiers with the same keyboard.
+const searchText = (value) => value.toLocaleLowerCase('tr').replaceAll('ı', 'i');
+
+export function matchesSession(s, project, meta, query) {
+  if (!query.trim()) return true;
+  const text = searchText([s.title, meta?.title, ...(meta?.tags || []), project, s.model, s.provider, s.agent, s.activity].join(' '));
+  return searchText(query).trim().split(/\s+/).every((word) => text.includes(word));
+}
 
 export const sessionNeedsAlert = (session, readAlerts) => {
   if (!session) return false;

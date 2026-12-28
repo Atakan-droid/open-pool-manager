@@ -8,7 +8,7 @@ const registration = join(process.env.XDG_STATE_HOME || join(homedir(), '.local'
 /** OpenCode wraps its errors in JSON; people only need the message. */
 const reason = (text) => { try { return JSON.parse(text).message || text; } catch { return text; } };
 
-async function api(method, path, body, timeout = 20000) {
+async function api(method, path, body, timeout = 20000, signal) {
   let service;
   try { service = JSON.parse(await readFile(registration, 'utf8')); } catch {
     throw new PanelError('OpenCode servisi çalışmıyor', 503);
@@ -22,7 +22,7 @@ async function api(method, path, body, timeout = 20000) {
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeout),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
     });
   } catch (error) {
     throw new PanelError(error.name === 'TimeoutError' ? 'OpenCode zamanında yanıt vermedi' : 'OpenCode servisine ulaşılamadı', 503);
@@ -116,7 +116,7 @@ const readMessages = async (id, limit) =>
 const models = cached(60000, async () => {
   const result = await api('GET', '/api/model');
   return (result.data || result)
-    .filter((m) => !m.type || m.type === 'chat')
+    .filter((m) => m.enabled !== false && (!m.type || m.type === 'chat'))
     .map((m) => ({ id: m.id, provider: m.providerID, name: m.name || m.id }));
 });
 
@@ -277,6 +277,7 @@ export const opencode = {
     ? api('DELETE', `${AUTOMATION}/${encodeURIComponent(id)}`)
     : api('POST', `${AUTOMATION}/${encodeURIComponent(id)}/${change}`)),
 
+  setModel: (session, providerID, id) => api('POST', `${at(session.id)}/model`, { model: { providerID, id } }),
   prompt: (session, text, model) => api('POST', `${at(session.id)}/prompt`, promptBody(text, model)),
 
   async stop(session) {
@@ -291,12 +292,17 @@ export const opencode = {
 
   dismiss: (session, formID) => api('DELETE', `${at(session.id)}/form/${encodeURIComponent(formID)}`),
 
-  async create({ cwd, text, provider, model }) {
+  async create({ cwd, text, provider, model, signal }) {
     const body = { location: { directory: cwd } };
     if (provider && model) body.model = { id: model, providerID: provider };
     // OpenCode starts its plugins on the first use of a folder, which can take a while.
-    const { data } = await api('POST', '/api/session', body, 120000);
-    await api('POST', `${at(data.id)}/prompt`, { text }, 120000);
+    const { data } = await api('POST', '/api/session', body, 120000, signal);
+    try {
+      await api('POST', `${at(data.id)}/prompt`, { text }, 120000, signal);
+    } catch (error) {
+      if (signal?.aborted) await api('POST', `${at(data.id)}/interrupt`).catch(() => {});
+      throw error;
+    }
     return data.id;
   },
 

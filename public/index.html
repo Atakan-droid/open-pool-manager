@@ -16,24 +16,38 @@
     <header class="brand">
       <svg class="icon big"><use href="/icons.svg#orbit"/></svg>
       <h1>Agent Panel</h1>
+      <button id="expand-nav" type="button" class="icon-only" aria-label="Paneli genişlet" aria-expanded="false" aria-controls="nav"><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button>
       <button id="notify" class="icon-only" type="button" aria-pressed="false"></button>
-      <button id="notify-settings-open" class="icon-only" type="button" title="Bildirim ayarları" aria-label="Bildirim ayarları"><svg class="icon"><use href="/icons.svg#clock"/></svg></button>
+      <button id="notify-settings-open" class="icon-only" type="button" title="Bildirimler ve ses" aria-label="Bildirimler ve ses"><svg class="icon"><use href="/icons.svg#volume"/></svg></button>
       <button id="panel-size-open" class="icon-only" type="button" title="Panel boyutları" aria-label="Panel boyutları"><svg class="icon"><use href="/icons.svg#maximize"/></svg></button>
-      <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
+      <div class="brand-actions">
+        <button id="inbox" type="button" aria-haspopup="dialog" title="Tüm görünür projeler · Ctrl+K"><svg class="icon"><use href="/icons.svg#list-checks"/></svg>Gelen kutusu <b id="inbox-count">0</b></button>
+        <button id="new" class="primary" type="button"><svg class="icon"><use href="/icons.svg#rocket"/></svg>Yeni oturum</button>
+      </div>
     </header>
     <div id="connections-popover" class="connections-popover" hidden></div>
     <div id="working-summary" class="working-summary" aria-label="Çalışan işler özeti" hidden>
-      <div><span class="summary-dot running"></span><b id="summary-running">0</b><small>çalışıyor</small></div>
-      <div><span class="summary-dot waiting"></span><b id="summary-waiting">0</b><small>bekliyor</small></div>
-      <div><span class="summary-dot satellite"></span><b id="summary-satellites">0</b><small>uydu</small></div>
-      <div><b id="summary-cost">$0</b><small>tahmini maliyet</small></div>
+      <button type="button" data-view="running"><span class="summary-dot running"></span><b id="summary-running">0</b><small>çalışıyor</small></button>
+      <button type="button" data-view="waiting"><span class="summary-dot waiting"></span><b id="summary-waiting">0</b><small>bekliyor</small></button>
+      <button type="button" data-view="satellite"><span class="summary-dot satellite"></span><b id="summary-satellites">0</b><small>uydu</small></button>
+      <div title="Tahmini maliyet"><b id="summary-cost">$0</b><small>tahmini tutar</small></div>
     </div>
-    <div class="scroll">
+    <div class="workspace-tabs" role="tablist" aria-label="Çalışma alanı">
+      <button type="button" role="tab" id="sessions-tab" aria-controls="sessions-pane" aria-selected="true"><svg class="icon"><use href="/icons.svg#terminal"/></svg>Oturumlar</button>
+      <button type="button" role="tab" id="projects-tab" aria-controls="projects-pane" aria-selected="false" tabindex="-1"><svg class="icon"><use href="/icons.svg#folder"/></svg>Projeler</button>
+        <button type="button" role="tab" id="plan-tab" aria-controls="plan-pane" aria-selected="false" tabindex="-1"><svg class="icon"><use href="/icons.svg#calendar-clock"/></svg>Plan</button>
+        <button type="button" role="tab" id="recipes-tab" aria-controls="recipes-pane" aria-selected="false" tabindex="-1">Tarifler</button>
+    </div>
+    <div class="project-scope">
+      <svg class="icon"><use href="/icons.svg#folder"/></svg>
+      <select id="scope" aria-label="Proje filtresi"><option value="">Tüm projeler</option></select>
+      <button id="all" class="link" type="button" aria-label="Proje filtresini temizle" hidden>Temizle</button>
+    </div>
+    <div id="projects-pane" class="scroll" role="tabpanel" aria-labelledby="projects-tab" hidden>
       <section aria-labelledby="projects-title">
         <div class="heading">
           <h2 id="projects-title">Projeler</h2>
-          <button id="all" class="link" type="button" hidden>Filtreyi temizle</button>
-          <button id="add" class="icon-only" type="button" title="Proje ekle" aria-label="Proje ekle"><svg class="icon"><use href="/icons.svg#folder-plus"/></svg></button>
+          <button id="add" type="button"><svg class="icon"><use href="/icons.svg#folder-plus"/></svg>Proje ekle</button>
         </div>
         <div id="projects" class="projects"></div>
         <details id="removed" class="removed" hidden>
@@ -41,6 +55,9 @@
           <div class="projects"></div>
         </details>
       </section>
+    </div>
+    <div id="plan-pane" class="scroll" role="tabpanel" aria-labelledby="plan-tab" hidden>
+      <p class="hint" id="plan-hint">Sıradaki işleri görmek için yukarıdan bir proje seçin.</p>
       <section id="project-plan" class="project-plan" aria-label="Proje sıradaki işler" hidden>
         <div class="heading"><h2>Sıradaki işler</h2><button id="snapshot-export" type="button" class="link" title="Seçili proje snapshotını indir"><svg class="icon"><use href="/icons.svg#file-text"/></svg></button></div>
         <div id="project-plan-list" class="project-plan-list"></div>
@@ -49,14 +66,39 @@
         <div class="heading"><h2 id="schedules-title">Zamanlanmış işler</h2><button id="schedule-new" type="button" class="icon-only" title="İş zamanla" aria-label="İş zamanla"><svg class="icon"><use href="/icons.svg#plus"/></svg></button></div>
         <div id="schedule-list" class="project-plan-list"></div>
       </section>
-      <section aria-label="Oturumlar">
+    </div>
+    <div id="recipes-pane" class="scroll" role="tabpanel" aria-labelledby="recipes-tab" hidden>
+      <div class="heading"><h2>Tarifler</h2><button id="recipe-refresh" class="link">Yenile</button></div>
+      <div id="recipe-list"></div>
+      <section id="workflow-view" aria-label="Çalışma ayrıntıları"></section>
+      <h2>Geçmiş</h2>
+      <div id="run-history"></div>
+    </div>
+    <div id="sessions-pane" role="tabpanel" aria-labelledby="sessions-tab">
+      <div class="session-tools">
         <div class="search">
           <svg class="icon"><use href="/icons.svg#search"/></svg>
-          <input id="search" type="search" placeholder="Oturum, model veya ajan ara" aria-label="Oturum ara">
+          <input id="search" type="search" placeholder="Oturum, etiket veya model ara" aria-label="Oturum ara">
+          <button id="quick-open" type="button" aria-label="Hızlı geçiş" title="Hızlı geçiş">Ctrl K</button>
         </div>
-        <div class="list-filters">
+        <div class="results-bar">
+          <button id="toggle-filters" type="button" aria-expanded="false" aria-controls="session-filters"><svg class="icon"><use href="/icons.svg#sliders"/></svg><span>Filtreler</span></button>
+          <button class="link" id="reset-search" type="button" hidden>Sıfırla</button>
+          <span id="result-count" role="status"></span>
+        </div>
+        <div id="session-filters" class="list-filters" hidden>
+          <label class="history-range">Oturum geçmişi
+            <select id="history-days" aria-label="Gösterilecek oturum geçmişi">
+              <option value="1">Son 24 saat</option>
+              <option value="7">Son 7 gün</option>
+              <option value="14">Son 14 gün</option>
+              <option value="30" selected>Son 30 gün</option>
+              <option value="90">Son 90 gün</option>
+              <option value="0">Tüm zamanlar</option>
+            </select>
+          </label>
           <select id="filter-status" aria-label="Durum filtresi">
-            <option value="">Tüm durumlar</option>
+            <option value="">Durum</option>
             <option value="running">Çalışıyor</option>
             <option value="waiting">Sizi bekliyor</option>
             <option value="done">Yeni bitti</option>
@@ -64,16 +106,16 @@
             <option value="idle">Boşta</option>
           </select>
           <select id="filter-provider" aria-label="Sağlayıcı filtresi">
-            <option value="">Tüm sağlayıcılar</option>
+            <option value="">Sağlayıcı</option>
           </select>
           <select id="filter-kind" aria-label="Oturum türü">
-            <option value="">Tüm oturumlar</option>
+            <option value="">Tür</option>
             <option value="pinned">Sabit</option>
             <option value="subagent">Sub-agent</option>
           </select>
         </div>
-        <div id="list"></div>
-      </section>
+      </div>
+      <div id="list" class="scroll"></div>
     </div>
     <details id="limits" class="limits" hidden>
       <summary><svg class="icon"><use href="/icons.svg#gauge"/></svg><span>Kalan hak</span><span id="limits-short" class="short"></span></summary>
@@ -117,17 +159,32 @@
     </form>
   </dialog>
 
-  <dialog id="palette">
+  <dialog id="palette" aria-labelledby="palette-title">
     <form id="palette-form">
-      <h2>Hızlı geçiş</h2>
-      <input id="palette-search" type="search" placeholder="Oturum veya proje ara" autocomplete="off">
+      <div class="heading"><h2 id="palette-title">Hızlı geçiş</h2><button class="icon-only" type="button" id="palette-close" aria-label="Kapat"><svg class="icon"><use href="/icons.svg#x"/></svg></button></div>
+      <div id="palette-views" role="group" aria-label="Görünüm">
+        <button type="button" data-view="all">Tümü</button>
+        <button type="button" data-view="inbox">Gelen kutusu</button>
+        <button type="button" data-view="waiting">Bekleyen</button>
+        <button type="button" data-view="running">Çalışan</button>
+        <button type="button" data-view="satellite">Uydu</button>
+      </div>
+      <input id="palette-search" type="search" role="combobox" aria-expanded="true" aria-controls="palette-results" aria-label="Hızlı geçişte ara" placeholder="Proje, oturum, etiket veya model ara" autocomplete="off">
       <div id="palette-results" class="palette-results" role="listbox" aria-label="Hızlı geçiş sonuçları"></div>
+      <small class="palette-help">↑ ↓ Seç　 Enter Aç　 Esc Kapat</small>
     </form>
   </dialog>
 
   <dialog id="notify-settings">
     <form id="notify-settings-form">
-      <h2>Bildirim ayarları</h2>
+      <h2>Bildirimler ve ses</h2>
+      <div class="sound-settings">
+        <label><input id="sound-enabled" type="checkbox"> Ses efektleri</label>
+        <button type="button" id="sound-preview">Sesi dene</button>
+        <label for="sound-volume">Ses seviyesi <output id="sound-level"></output></label>
+        <input id="sound-volume" type="range" min="0" max="100" step="5">
+        <p class="hint" role="status" id="sound-error"></p>
+      </div>
       <label><input id="notify-errors" type="checkbox" checked> Hata bildirimleri</label>
       <label><input id="notify-waiting" type="checkbox" checked> Soru/izin bildirimleri</label>
       <label><input id="notify-done" type="checkbox" checked> Tamamlanan iş bildirimleri</label>
@@ -139,7 +196,7 @@
           <input id="notify-quiet-end" type="time" value="08:00">
         </label>
       </div>
-      <p class="hint">Quiet hours içinde bildirim gösterilmez.</p>
+      <p class="hint">Sessiz saatlerde sesler ve masaüstü bildirimleri kapatılır.</p>
       <div class="row end">
         <button type="button" data-close>Vazgeç</button>
         <button class="primary">Kaydet</button>
@@ -173,6 +230,18 @@
     </form>
   </dialog>
 
+  <dialog id="recipe-confirm" aria-labelledby="recipe-question">
+    <form method="dialog">
+      <h2 id="recipe-question">Adımı onayla</h2>
+      <p id="recipe-target"></p>
+      <p id="recipe-message"></p>
+      <div class="heading">
+        <button value="reject">Reddet</button>
+        <button value="later">Daha sonra</button>
+        <button value="approve" class="primary">Onayla</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="workspace-dialog">
     <form id="workspace-form">
       <h2>Oturum workspace</h2>
@@ -213,6 +282,7 @@
     <form id="model-form">
       <h2>Oturum modeli</h2>
       <p id="model-session-name" class="hint"></p>
+      <p id="model-info" class="hint"></p>
       <div class="pair">
         <label>Sağlayıcı
           <select id="model-provider"></select>
@@ -223,8 +293,9 @@
       </div>
       <div class="row end">
         <button type="button" data-close>Vazgeç</button>
-        <button class="primary">Modeli seç</button>
+        <button class="primary" id="model-save">Modeli değiştir</button>
       </div>
+      <p id="model-error" role="alert"></p>
     </form>
   </dialog>
 

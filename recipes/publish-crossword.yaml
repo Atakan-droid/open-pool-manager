@@ -1,0 +1,19 @@
+id: publish-crossword
+title: Çengel bulmaca yayımla
+cwd: D:/Projects/vibe/crossword-unlimited
+steps:
+  - id: prepare
+    type: shell
+    run: [node, tool/publish_illustrated_batch.mjs, prepare, "$CROSSWORD_BATCH"]
+  - id: dry-run
+    type: shell
+    run: [node, tool/publish_illustrated_batch.mjs, dry-run, "$CROSSWORD_BATCH"]
+  - id: confirm
+    type: approval
+    message: Kontroller geçti. Bu paket canlı Supabase kataloğuna uygulansın mı?
+  - id: apply
+    type: shell
+    run: [node, tool/publish_illustrated_batch.mjs, apply, "$CROSSWORD_BATCH"]
+  - id: verify
+    type: shell
+    run: [node, tool/publish_illustrated_batch.mjs, verify, "$CROSSWORD_BATCH"]

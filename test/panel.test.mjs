@@ -11,7 +11,7 @@ import { claudeMeters, codexMeters, copilotMeters, createLimits, openrouterMeter
 import { news } from '../public/notices.js';
 import { panelStatus, promptBody, restingStatus, toMessages, lastActivity } from '../server/opencode.mjs';
 import { buildAnswer, visibleFields } from '../public/forms.js';
-import { groupProjects, sessionNeedsAlert } from '../public/projects.js';
+import { groupProjects, recentSessions, sessionNeedsAlert } from '../public/projects.js';
 import { buildTrigger, describeTrigger, projectOfSchedule } from '../public/schedules.js';
 
 const TOKEN = 't'.repeat(64);
@@ -25,6 +25,7 @@ async function panel(t, next) {
     list: async () => [{ id: 'a', cwd: tmpdir(), live: true }, { id: 'idle', cwd: tmpdir(), live: false, unseen: true }],
     read: async (id) => (id === 'gone' ? null : { id, cwd: tmpdir(), live: true, fresh: true }),
     models: async () => [{ id: 'm', provider: 'p' }],
+    setModel: async (s, provider, model) => { calls.push(['model', s.id, provider, model]); },
     messages: async (s) => [{ id: s.id }],
     view: async (s) => { calls.push(['view', s.id]); },
     subscribe: (onEvent, signal) => { source.emit = onEvent; signal.addEventListener('abort', () => { source.emit = null; }); },
@@ -83,6 +84,31 @@ test('commands reach the chosen session', async (t) => {
   assert.equal(await post('prompt', { id: 'a', text: '  ' }), 400);
   assert.equal(await post('approve', { id: 'a', request: '7' }), 400);
   assert.deepEqual(calls, []);
+});
+
+test('changing a session model reloads OpenCode state without sending a prompt', async (t) => {
+  const { call, calls, source } = await panel(t);
+  const change = (body) => call('POST', '/api/model', { body });
+  assert.equal((await change({ id: 'a', provider: 'p' })).status, 400);
+  assert.equal((await change({ id: 'a', provider: 'p', model: 'bad name' })).status, 400);
+  assert.equal((await change({ id: 'missing', provider: 'p', model: 'm' })).status, 404);
+  source.list = async () => [{ id: 'a', cwd: tmpdir(), live: true, provider: 'p', model: 'm' }];
+  assert.equal((await change({ id: 'a', provider: 'p', model: 'm' })).status, 200);
+  assert.deepEqual(calls, [['model', 'a', 'p', 'm']]);
+  const session = (await call('GET', '/api/state')).body.sessions.find((s) => s.id === 'a');
+  assert.deepEqual([session.provider, session.model], ['p', 'm']);
+});
+
+test('history hides stale sessions while retaining live, waiting, pinned and recently finished work', () => {
+  const now = Date.UTC(2026, 11, 28);
+  const cutoff = now - 30 * 86400000;
+  const rows = [
+    { id: 'old' }, { id: 'pin' }, { id: 'ask', status: 'waiting' }, { id: 'live', live: true },
+    { id: 'running', status: 'running' }, { id: 'boundary', updatedAt: cutoff }, { id: 'done', finishedAt: now },
+  ].map((s) => ({ updatedAt: cutoff - 1, ...s }));
+  const pinned = new Set(['pin']);
+  assert.deepEqual(recentSessions(rows, 30, pinned, now), rows.slice(1));
+  assert.deepEqual(recentSessions(rows, 0, pinned, now), rows);
 });
 
 test('model overrides reach the prompt call', async (t) => {
@@ -395,4 +421,19 @@ test('without a queue the panel says so and works on', async (t) => {
   assert.deepEqual((await call('GET', '/api/next?cwd=x')).body, { linked: false, project: null, tasks: [] });
   assert.equal((await call('POST', '/api/create', { body: { cwd: tmpdir(), text: 'yap' } })).status, 200);
   assert.equal((await call('POST', '/api/create', { body: { cwd: tmpdir(), text: 'yap', task: 'n-1' } })).status, 501);
+});
+
+test('the next-work counts endpoint reports the open items per folder', async (t) => {
+  const next = { findProject: () => ({ name: 'Q' }), list: () => [{ id: 'a' }, { id: 'b' }] };
+  const { call } = await panel(t, next);
+  const dir = tmpdir();
+  assert.equal((await call('POST', '/api/next/counts', { body: { cwds: [dir] } })).body[dir], 2);
+  // A folder that cannot be read never breaks the batch; it simply has no count.
+  assert.deepEqual((await call('POST', '/api/next/counts', { body: { cwds: ['x'] } })).body, { x: null });
+  assert.equal((await call('POST', '/api/next/counts', { body: { cwds: 'nope' } })).status, 400);
+});
+
+test('without a queue module the counts endpoint answers empty', async (t) => {
+  const { call } = await panel(t);
+  assert.deepEqual((await call('POST', '/api/next/counts', { body: { cwds: [tmpdir()] } })).body, {});
 });

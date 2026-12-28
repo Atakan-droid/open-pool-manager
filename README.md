@@ -18,17 +18,22 @@ Open Pool Manager, OpenCode oturumlarını yerel bir masaüstü kontrol paneli o
 - Obsidian'daki proje kuyruğundan sıradaki işler
 - Terminalde oturumu açma
 - Oturum arama ve proje odaklı filtreleme
-- Önceki oturumlar açılır/kapanır dropdown ve özel arama alanı
+- **Oturumlar**, **Projeler**, **Plan** ve **Tarifler** sekmeleri arasında geçmek için sekme çubuğunda yön tuşlarını kullanabilirsiniz. Son açık sekme tarayıcıda hatırlanır.
+- **Projeler** üzerinden bir proje açınca oturumları listelenir. **Oturumlar** ve **Plan** aynı proje seçimini kullanır. Plan'da tek proje seçerek iş kuyruğunu görebilirsiniz.
+- Arama ve filtreler önceki oturumları da kapsar. **Sıfırla** aramayı ve oturum filtrelerini temizler, proje seçimini korur.
+- **Filtreler → Oturum geçmişi** varsayılan olarak son 30 günü gösterir. Çalışan, yanıt bekleyen ve sabitlenmiş oturumlar bu süreden etkilenmez. Süre tercihi tarayıcıya kaydedilir ve **Sıfırla** ile değişmez. **Tüm zamanlar** panelin OpenCode’dan aldığı tüm oturumları gösterir. Hiçbir kayıt silinmez.
+- Telefonda başlıktaki ok düğmesi paneli tam ekrana genişletir veya evren görünümüne geri döndürür.
 - Durum, sağlayıcı ve oturum türü filtreleri
 - Hatalı oturumlar için fallback model ve tekrar deneme
-- Gezegen üzerinde okunmamış tamamlanma/soru ünlem badge'i
+- Gezegenlerde okunmamış sonuç ve soru etiketleri
 - MCP health ve ardışık hata sayısı
 - Limit düşük/yeni yenilenme bildirimleri
 - Önemli oturumları sabitleme
 - Oturum geçmişini Markdown veya JSON olarak dışa aktarma
 - Oturum şablonlarını kaydetme ve yeniden kullanma
 - Çalışan agent, bekleyen oturum, uydu ve maliyet özeti
-- Ctrl/Cmd+K hızlı oturum/proje komut paleti
+- **Gelen kutusu** seçili proje filtresinden bağımsız olarak görünür projelerdeki bekleyen izin ve soruları, ardından okunmamış hataları ve diğer okunmamış sonuçları gösterir. Sorular ve izinler yanıtlanana kadar kutuda kalır.
+- **Ctrl/Cmd+K** ile proje, oturum, özel başlık, etiket veya model ara. ↑/↓ ile seç, Enter ile aç, Esc ile kapat. Özet satırındaki çalışan, bekleyen ve uydu sayaçları ilgili görünümü açar.
 - Three.js ve çizilemeyen tarayıcılarda liste tabanlı kontrol paneli
 
 ## Gereksinimler
@@ -96,11 +101,29 @@ Modül `findProject(klasör)`, `list`, `claim`, `handOver`, `release` ve `finish
 - Servis kapalıyken kaçırılan saat, servis açılınca bir kez çalışır.
 - OpenCode bu API'yi deneysel sayar; sürüm yükseltince bir deneme işi çalıştırın.
 
+### Tarifler
+
+**Tarifler → Çalıştır** ile başlatın. Adım başlığı günlüğü açar. **Daha sonra** çalışmayı bekletir; **Onayı incele** ile tekrar açabilirsiniz. Reddetmek veya iptal etmek kalan adımları durdurur. Daha önce yapılan işlemler geri alınmaz. Sekmeyi kapatmak işi durdurmaz. Sayfa yenilendiğinde seçilen çalışma tekrar bağlanır.
+
+Tarifler bu Windows kurulumunun klasör ve araçlarına bağlıdır. Windows'ta alt süreçleri birlikte durdurmak için PATH üzerinde Python 3 gerekir (`windows-job.py`, yalnız standart kütüphane). Paneli başlatmadan önce hedefleri ortam değişkenlerinde ayarlayın:
+
+| Tarif | Önkoşul ve işlem |
+|---|---|
+| `sync-vault` | Python, Git ve yetkili `sync_brain.py`. Ön kontrol, onay, özel depoya gönderim ve 4517 portunda panel sağlık kontrolü. |
+| `publish-crossword` | `CROSSWORD_BATCH`: `assets/content/` altındaki incelenmiş JSON dosyasının proje içi yolu. Hazır katalog, yedek, kabul raporları ve bağlı Supabase CLI gerekir. `prepare`, `dry-run`, onay, `apply`, `verify`. |
+| `render-shorts` | `STORY_ID`: onaylı ve seslendirilmiş hikâyenin kimliği (harf, rakam, `_`, `-`). QA karelerini `render/qa/` altında inceleyin. Onaydan sonra `render/` altına MP4 yazılır. |
+
+`node tool/recipe-runner.mjs recipes/sync-vault.yaml` yalnız ön kontrolü çalıştırır. Terminalde tam akış için `--run` ekleyin. CLI ayrı çalışır; panelin klasör kilidini ve geçmişini paylaşmaz.
+
+`recipes/*.yaml` güvenilir yerel yapılandırmadır; değişiklikten sonra paneli yeniden başlatın. `shell.run` bir argv dizisidir. İzin verilen komut ve klasörler `server/workflows/recipes.js` içindedir. `approval.message` onay ister, `opencode.prompt` onaydan sonra yeni oturum açar ve etkinlik özetlerini izler, `http.url` yalnız yerel `/health` adreslerine yönlendirmesiz GET yapar. `timeoutSec` isteğe bağlıdır. Sırları yalnız ortamda tutun. `_KEY`, `_TOKEN`, `_SECRET` ile biten değişkenlerin değerleri günlüklerde maskelenir; dönüştürülmüş değerler veya araçların yazdırdığı diğer özel veriler için garanti yoktur.
+
+Panel anahtarı (`x-panel-token`) tüm tarif API çağrılarında gereklidir. `GET /api/recipes`, `POST /api/runs` (`recipeId`), `GET /api/runs`, `GET /api/runs/:id`, `GET /api/runs/:id/events` (SSE) ve `POST /api/runs/:id/{approve,reject,cancel}` kullanılır. Onay ve red için `stepId`, iptal için boş JSON nesnesi gönderin. Yeniden bağlanınca adım başına son 32.768 karakter tekrar gönderilir. `data/runs/` geçmişi yereldir; panel yeniden başladığında yarım işler başarısız işaretlenir. Bir işlemi yinelemeden önce dış sistemde sonucunu kontrol edin.
+
 ### Model değiştirme
 
 1. Oturum detayındaki model düğmesine tıklayın.
 2. Sağlayıcı ve model seçin.
-3. Yeni komut gönderildiğinde seçili model prompt override olarak kullanılır.
+3. **Modeli değiştir** ile seçimi doğrudan OpenCode oturumuna kaydedin. Sonraki model çağrısı bu seçimi kullanır. Değişiklik komut göndermez.
 
 Terminal içinde `/model` ile seçilen model, oturum model alanını OpenCode’da güncel tutar.
 
@@ -112,7 +135,7 @@ Terminal içinde `/model` ile seçilen model, oturum model alanını OpenCode’
 
 ### Bildirimler
 
-Oturum çalışmayı bitirdiğinde, hata verdiğinde veya kullanıcı onayı/soru beklediğinde tarayıcı bildirimi üretir. Bildirimleri brandan anahtarı açmak için paneldeki zil düğmesini kullanın.
+Zil düğmesi masaüstü bildirimlerini açar. Hoparlör düğmesinden ses efektlerini, ses seviyesini ve sessiz saatleri ayarlayabilirsiniz. Komut gönderme, model değiştirme, tamamlanma, hata ve soru/izin bekleme için kısa sesler çalınır. Sesler tarayıcıda ilk etkileşimden sonra çalışır. **Sesi dene** sessiz saatlerde de çalışır.
 
 ## Mimari
 

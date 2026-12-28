@@ -1,0 +1,17 @@
+id: sync-vault
+title: Obsidian kasasını eşitle
+cwd: D:/Obsidian/AI-Operations-Vault
+steps:
+  - id: check
+    type: shell
+    run: [python, $HOME/.codex/skills/obsidian-second-brain/scripts/sync_brain.py, --vault, D:/Obsidian/AI-Operations-Vault, --check]
+  - id: confirm
+    type: approval
+    message: Ön kontrol geçti. Kasa değişiklikleri özel GitHub deposuna gönderilsin mi?
+  - id: push
+    type: shell
+    run: [python, $HOME/.codex/skills/obsidian-second-brain/scripts/sync_brain.py, --vault, D:/Obsidian/AI-Operations-Vault, --message, "vault sync"]
+    timeoutSec: 120
+  - id: verify
+    type: http
+    url: http://127.0.0.1:4517/health

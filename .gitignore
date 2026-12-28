@@ -5,6 +5,7 @@ crash.log
 .env.*
 !.env.example
 .agent-panel/
+data/runs/
 playwright-report/
 test-results/
 coverage/
